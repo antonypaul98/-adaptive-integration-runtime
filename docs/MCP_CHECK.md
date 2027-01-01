@@ -53,6 +53,35 @@ Replace `main` with a commit SHA to stop the checker itself from changing. The
 results appear on the workflow run's summary page. The action runs on Linux and
 macOS runners.
 
+## Get told about problems (optional)
+
+**Pull request comment.** Add the permission and the option. The comment is
+updated in place on each new commit.
+
+```yaml
+permissions:
+  contents: read
+  pull-requests: write
+```
+
+```yaml
+          comment: true
+```
+
+GitHub gives pull requests from forks a read-only token, so those show a warning
+instead of a comment. The workflow run summary still has the results.
+
+**Slack.** Create an [incoming webhook](https://api.slack.com/messaging/webhooks),
+save it as a repository secret named `SLACK_WEBHOOK`, and add:
+
+```yaml
+          slack-webhook: ${{ secrets.SLACK_WEBHOOK }}
+```
+
+A message is sent each time the check fails, so a scheduled check repeats it
+until you fix the agent and save a new baseline. A delivery problem shows a
+warning and never changes the check's result.
+
 ## Say who uses what (optional)
 
 ```json

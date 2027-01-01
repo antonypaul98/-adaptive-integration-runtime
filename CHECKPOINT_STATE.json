@@ -1,18 +1,18 @@
 {
   "repository": "antonypaul98/-adaptive-integration-runtime",
   "current_checkpoint": "AIR-25 dependency visualization and impact reports",
-  "active_branch": "feature/mcp-tool-check",
-  "main_sha_at_start": "1fab0071362c11ef6f681d8771bc67f035b5bedb",
-  "current_branch_sha": "1fab0071362c11ef6f681d8771bc67f035b5bedb",
+  "active_branch": "feature/mcp-notifications",
+  "main_sha_at_start": "87ace251770b4ec451eeb0a6338b8d6fd012c00e",
+  "current_branch_sha": "87ace251770b4ec451eeb0a6338b8d6fd012c00e",
   "sha_semantics": "observed_* and current_branch_sha are immutable pre-edit observations, not the SHA of the containing commit. Resolve current_repository_sha at runtime with the command; preflight prints it. CI receipts apply only to their recorded SHA.",
-  "branch_remote_status": "feature/mcp-tool-check merged by PR #83 at 1fab0071362c11ef6f681d8771bc67f035b5bedb.",
-  "local_test_status": "MCP tool check, Python 3.12: 586 passed, 354 PostgreSQL cases skipped (no local database); infrastructure 16 run, 1 skipped.",
-  "pr_number": 83,
-  "ci_status": "PR #83 exact-head runs 53091108004 and 53091107996 and merged-main runs 53091288896 and 53091288881 succeeded: 940 passed, 0 skipped on PostgreSQL 16 and 17.",
-  "merge_status": "PR #83 merged and main verified",
+  "branch_remote_status": "PRs #83 and #84 merged. Pull request comments and Slack alerts are in PR #85.",
+  "local_test_status": "Python 3.12: 604 passed, 354 PostgreSQL cases skipped (no local database).",
+  "pr_number": 85,
+  "ci_status": "PR #85 first head passed, including a live pull request comment; see the PR for the final head.",
+  "merge_status": "PR #85 merges when its final head is green",
   "external_acceptance_required": false,
   "known_blocker": null,
-  "next_action": "MCP tool check: release tag, pull request comment and alerts. AIR-25 remains the next roadmap checkpoint.",
+  "next_action": "MCP tool check: release tag, then a hosted history and dashboard. AIR-25 remains the next roadmap checkpoint.",
   "feature_checkpoint_advanced": false,
   "roadmap_expansion": {
     "authorized_at": "2026-10-12",
@@ -1069,6 +1069,10 @@
     "scope": "Offline comparison of two saved MCP tools/list results with declared-consumer impact, a command line and a GitHub Action. Separate from AIR-23..AIR-34; advances no roadmap checkpoint. No network access, tool calls or repairs.",
     "docs": "docs/MCP_CHECK.md",
     "source_pr": 83,
-    "merge_sha": "1fab0071362c11ef6f681d8771bc67f035b5bedb"
+    "merge_sha": "1fab0071362c11ef6f681d8771bc67f035b5bedb",
+    "notifications": {
+      "source_pr": 85,
+      "scope": "Optional, off by default. Sends the report to the GitHub API and a Slack webhook only. Slack delivery not yet tested against a real workspace."
+    }
   }
 }

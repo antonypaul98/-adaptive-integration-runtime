@@ -600,6 +600,7 @@ def main(argv: Iterable[str] | None = None) -> int:
                         help='only fail when a declared consumer is affected')
     parser.add_argument('--format', choices=tuple(RENDERERS), default='text')
     parser.add_argument('--summary', type=Path, help='also append a Markdown report to this file')
+    parser.add_argument('--report', type=Path, help='also write the JSON report to this file')
     args = parser.parse_args(argv)
     try:
         report = check(load_json(args.baseline), load_json(args.current),
@@ -608,11 +609,13 @@ def main(argv: Iterable[str] | None = None) -> int:
         if args.summary:
             with args.summary.open('a', encoding='utf-8') as output:
                 output.write(render_markdown(report))
+        if args.report:
+            args.report.write_text(RENDERERS['json'](report), encoding='utf-8')
     except CheckError as exc:
         sys.stderr.write(f'air-mcp: {exc}\n')
         return 2
     except OSError:
-        sys.stderr.write('air-mcp: cannot write the summary file\n')
+        sys.stderr.write('air-mcp: cannot write the summary or report file\n')
         return 2
     sys.stdout.write(RENDERERS[args.format](report))
     return 0 if report['passed'] else 1

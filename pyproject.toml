@@ -13,6 +13,7 @@ test = ["pytest>=8,<9"]
 
 [project.scripts]
 air-mcp = "air.mcp_check:main"
+air-mcp-notify = "air.mcp_notify:main"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

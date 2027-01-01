@@ -16,6 +16,15 @@ inputs:
   affected-only:
     description: Set to true to fail only when a declared consumer is affected.
     default: 'false'
+  comment:
+    description: Set to true to post the results on the pull request. Needs pull-requests write permission.
+    default: 'false'
+  github-token:
+    description: Token used for the pull request comment.
+    default: ${{ github.token }}
+  slack-webhook:
+    description: Optional Slack incoming webhook, from a secret. Sends a message when the check fails.
+    default: ''
 runs:
   using: composite
   steps:
@@ -33,12 +42,19 @@ runs:
         CONSUMERS: ${{ inputs.consumers }}
         FAIL_ON: ${{ inputs.fail-on }}
         AFFECTED_ONLY: ${{ inputs.affected-only }}
+        AIR_GITHUB_TOKEN: ${{ inputs.comment == 'true' && inputs.github-token || '' }}
+        AIR_SLACK_WEBHOOK: ${{ inputs.slack-webhook }}
       run: |
         set -euo pipefail
         environment="$(mktemp -d "$RUNNER_TEMP/air-mcp.XXXXXX")"
         "$PYTHON" -m venv "$environment"
         "$environment/bin/python" -m pip install --quiet --disable-pip-version-check "$ACTION_SOURCE"
-        options=(--fail-on="$FAIL_ON" --summary="$GITHUB_STEP_SUMMARY")
+        options=(--fail-on="$FAIL_ON" --summary="$GITHUB_STEP_SUMMARY" --report="$environment/report.json")
         if [ -n "$CONSUMERS" ]; then options+=(--consumers="$CONSUMERS"); fi
         if [ "$AFFECTED_ONLY" = "true" ]; then options+=(--affected-only); fi
-        "$environment/bin/air-mcp" "${options[@]}" -- "$BASELINE" "$CURRENT"
+        verdict=0
+        "$environment/bin/air-mcp" "${options[@]}" -- "$BASELINE" "$CURRENT" || verdict=$?
+        if [ "$verdict" -le 1 ]; then
+          "$environment/bin/air-mcp-notify" --key="$BASELINE" -- "$environment/report.json"
+        fi
+        exit "$verdict"
