@@ -4,6 +4,7 @@ on:
   pull_request:
 permissions:
   contents: read
+  pull-requests: write
 jobs:
   action:
     runs-on: ubuntu-latest
@@ -25,6 +26,7 @@ jobs:
           current: examples/mcp-check/current.json
           consumers: examples/mcp-check/consumers.json
           affected-only: 'true'
+          comment: 'true'
       - name: Confirm the breaking case was blocked
         env:
           OUTCOME: ${{ steps.breaking.outcome }}

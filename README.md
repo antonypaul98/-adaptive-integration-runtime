@@ -13,7 +13,8 @@ BREAKING search_tickets: argument "query" was removed (possibly renamed to "sear
 ```
 
 [Set it up](docs/MCP_CHECK.md) or [see the example files](examples/mcp-check).
-It reads local JSON only, and never contacts a server or calls a tool.
+The check reads local JSON only, and never contacts an MCP server or calls a tool.
+The GitHub Action can also comment on the pull request and alert Slack.
 
 ## The evidence runtime
 
