@@ -2,17 +2,17 @@
   "repository": "antonypaul98/-adaptive-integration-runtime",
   "current_checkpoint": "AIR-25 dependency visualization and impact reports",
   "active_branch": "feature/mcp-tool-check",
-  "main_sha_at_start": "9a45042c86505d4c647aa5b0121542dd0390fe03",
-  "current_branch_sha": "9a45042c86505d4c647aa5b0121542dd0390fe03",
+  "main_sha_at_start": "1fab0071362c11ef6f681d8771bc67f035b5bedb",
+  "current_branch_sha": "1fab0071362c11ef6f681d8771bc67f035b5bedb",
   "sha_semantics": "observed_* and current_branch_sha are immutable pre-edit observations, not the SHA of the containing commit. Resolve current_repository_sha at runtime with the command; preflight prints it. CI receipts apply only to their recorded SHA.",
-  "branch_remote_status": "work/air-demo-persisted was merged by PR #81 at 9a45042c86505d4c647aa5b0121542dd0390fe03 on 2026-10-31. feature/mcp-tool-check holds the separately authorized MCP tool check.",
+  "branch_remote_status": "feature/mcp-tool-check merged by PR #83 at 1fab0071362c11ef6f681d8771bc67f035b5bedb.",
   "local_test_status": "MCP tool check, Python 3.12: 586 passed, 354 PostgreSQL cases skipped (no local database); infrastructure 16 run, 1 skipped.",
-  "pr_number": null,
-  "ci_status": "PR #81 exact-head run 41186264393 and merged-main run 41214096359 succeeded. MCP tool check CI pending.",
-  "merge_status": "PR #81 merged and main verified; MCP tool check not merged",
+  "pr_number": 83,
+  "ci_status": "PR #83 exact-head runs 53091108004 and 53091107996 and merged-main runs 53091288896 and 53091288881 succeeded: 940 passed, 0 skipped on PostgreSQL 16 and 17.",
+  "merge_status": "PR #83 merged and main verified",
   "external_acceptance_required": false,
   "known_blocker": null,
-  "next_action": "Run CI on feature/mcp-tool-check, merge when green, then return to AIR-25.",
+  "next_action": "MCP tool check: release tag, pull request comment and alerts. AIR-25 remains the next roadmap checkpoint.",
   "feature_checkpoint_advanced": false,
   "roadmap_expansion": {
     "authorized_at": "2026-10-12",
@@ -1064,9 +1064,11 @@
     }
   },
   "mcp_tool_check": {
-    "status": "IN_REVIEW",
+    "status": "MERGED",
     "authorized_at": "2026-12-31",
     "scope": "Offline comparison of two saved MCP tools/list results with declared-consumer impact, a command line and a GitHub Action. Separate from AIR-23..AIR-34; advances no roadmap checkpoint. No network access, tool calls or repairs.",
-    "docs": "docs/MCP_CHECK.md"
+    "docs": "docs/MCP_CHECK.md",
+    "source_pr": 83,
+    "merge_sha": "1fab0071362c11ef6f681d8771bc67f035b5bedb"
   }
 }
