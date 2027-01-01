@@ -1,0 +1,44 @@
+name: AIR MCP tool check
+description: Fail a build when an MCP server changes its tools in a way that breaks your agents.
+inputs:
+  baseline:
+    description: Saved tools/list JSON that your agents were built against.
+    required: true
+  current:
+    description: New tools/list JSON to compare with the baseline.
+    required: true
+  consumers:
+    description: Optional JSON file declaring which agents use which tools.
+    default: ''
+  fail-on:
+    description: breaking (includes security), review, or never.
+    default: breaking
+  affected-only:
+    description: Set to true to fail only when a declared consumer is affected.
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v5
+      id: python
+      with:
+        python-version: '3.12'
+        update-environment: false
+    - shell: bash
+      env:
+        PYTHON: ${{ steps.python.outputs.python-path }}
+        ACTION_SOURCE: ${{ github.action_path }}
+        BASELINE: ${{ inputs.baseline }}
+        CURRENT: ${{ inputs.current }}
+        CONSUMERS: ${{ inputs.consumers }}
+        FAIL_ON: ${{ inputs.fail-on }}
+        AFFECTED_ONLY: ${{ inputs.affected-only }}
+      run: |
+        set -euo pipefail
+        environment="$(mktemp -d "$RUNNER_TEMP/air-mcp.XXXXXX")"
+        "$PYTHON" -m venv "$environment"
+        "$environment/bin/python" -m pip install --quiet --disable-pip-version-check "$ACTION_SOURCE"
+        options=(--fail-on="$FAIL_ON" --summary="$GITHUB_STEP_SUMMARY")
+        if [ -n "$CONSUMERS" ]; then options+=(--consumers="$CONSUMERS"); fi
+        if [ "$AFFECTED_ONLY" = "true" ]; then options+=(--affected-only); fi
+        "$environment/bin/air-mcp" "${options[@]}" -- "$BASELINE" "$CURRENT"
