@@ -1,5 +1,22 @@
 # AIR — Adaptive Integration Runtime
 
+**Know which agents break when an MCP server changes its tools.** `air-mcp`
+compares two saved tool lists, flags breaking and risky changes, and names the
+agents and workflows affected. It runs locally or as a GitHub Action.
+
+```text
+$ air-mcp baseline.json current.json --consumers consumers.json
+MCP tool check FAILED: 5 breaking, 0 security, 0 to review, 1 safe
+BREAKING search_tickets: argument "query" was removed (possibly renamed to "search_query")
+         affects support-agent, weekly-summary (through support-agent)
+...
+```
+
+[Set it up](docs/MCP_CHECK.md) or [see the example files](examples/mcp-check).
+It reads local JSON only, and never contacts a server or calls a tool.
+
+## The evidence runtime
+
 Evidence-first integration runtime. Current implementation: PostgreSQL evidence
 storage with database-enforced tenant isolation. See [PROJECT_STATE.md](PROJECT_STATE.md)
 for executed validation and remaining work.

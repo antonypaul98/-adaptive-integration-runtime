@@ -1,0 +1,28 @@
+{
+  "consumers": [
+    {
+      "name": "support-agent",
+      "uses": {
+        "search_tickets": [
+          "query"
+        ],
+        "create_ticket": [
+          "title",
+          "priority"
+        ]
+      },
+      "feeds": [
+        "weekly-summary"
+      ]
+    },
+    {
+      "name": "weekly-summary"
+    },
+    {
+      "name": "report-bot",
+      "uses": {
+        "export_report": "*"
+      }
+    }
+  ]
+}

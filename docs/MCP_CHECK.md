@@ -1,0 +1,94 @@
+# MCP tool check
+
+`air-mcp` compares two saved lists of an MCP server's tools, flags the changes
+that break agents, and names the agents and workflows that are affected.
+
+## Use it on your computer
+
+```sh
+python -m pip install .
+air-mcp examples/mcp-check/baseline.json examples/mcp-check/current.json \
+  --consumers examples/mcp-check/consumers.json
+```
+
+To save a real server's tools, use the official MCP Inspector:
+
+```sh
+npm install --no-save @modelcontextprotocol/inspector@2.21.0 @playwright/mcp@0.0.88
+npx mcp-inspector --cli npx playwright-mcp --method tools/list > mcp-baseline.json
+```
+
+Install both first, as shown: starting a server through `npx -y` can time out while
+it downloads. The second command starts the server, so only run it for servers you trust. Commit
+the saved file: it is the contract your agents were built against.
+
+## Use it as a GitHub Action
+
+```yaml
+name: MCP tools
+on:
+  pull_request:
+  schedule:
+    - cron: '17 6 * * *'
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Save the server's current tools
+        run: |
+          cd "$(mktemp -d)"
+          npm install --no-save @modelcontextprotocol/inspector@2.21.0 @playwright/mcp@latest
+          npx mcp-inspector --cli npx playwright-mcp --method tools/list > "$RUNNER_TEMP/current.json"
+      - uses: antonypaul98/-adaptive-integration-runtime@main
+        with:
+          baseline: mcp-baseline.json
+          current: ${{ runner.temp }}/current.json
+          consumers: mcp-consumers.json
+```
+
+Replace `main` with a commit SHA to stop the checker itself from changing. The
+results appear on the workflow run's summary page. The action runs on Linux and
+macOS runners.
+
+## Say who uses what (optional)
+
+```json
+{
+  "consumers": [
+    {"name": "support-agent", "uses": {"search_tickets": ["query"]}, "feeds": ["weekly-summary"]},
+    {"name": "weekly-summary"}
+  ]
+}
+```
+
+- `uses` lists the arguments a consumer sends, such as `filters.tags`. Use `"*"`
+  for all of them.
+- `feeds` lists consumers that depend on this one's output.
+- `affected-only: true` fails the build only when a declared consumer is hit.
+  Leave it off if the file might be incomplete.
+
+## What the levels mean
+
+| Level | Examples | Fails by default |
+|---|---|---|
+| BREAKING | tool or argument removed, new required argument, narrower type or limit, result field removed | Yes |
+| SECURITY | the server now says a read-only tool can change or destroy data | Yes |
+| REVIEW | description, default or pattern changed; a schema too complex to judge | With `fail-on: review` |
+| SAFE | new tool, new optional argument, wider type or limit | No |
+
+"Breaking" is judged against callers relying on the saved baseline. An agent that
+re-reads the tool list before every call may adapt to some of these changes.
+
+## Limits
+
+- It compares what servers declare. It does not call tools, so it cannot see a
+  behavior change that leaves the declaration untouched.
+- Safety hints are claims made by the server, not guarantees.
+- It knows only the consumers you declare. "None declared" does not mean nobody
+  is affected.
+- "Possibly renamed" is a guess from matching shapes, and never lowers a level.
+
+Exit codes: `0` passed, `1` blocking changes, `2` invalid input.

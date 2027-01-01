@@ -1,18 +1,18 @@
 {
   "repository": "antonypaul98/-adaptive-integration-runtime",
   "current_checkpoint": "AIR-25 dependency visualization and impact reports",
-  "active_branch": "work/air-demo-persisted",
-  "main_sha_at_start": "2125fe57735990849945e338f8e7867229a901d5",
-  "current_branch_sha": "2125fe57735990849945e338f8e7867229a901d5",
+  "active_branch": "feature/mcp-tool-check",
+  "main_sha_at_start": "9a45042c86505d4c647aa5b0121542dd0390fe03",
+  "current_branch_sha": "9a45042c86505d4c647aa5b0121542dd0390fe03",
   "sha_semantics": "observed_* and current_branch_sha are immutable pre-edit observations, not the SHA of the containing commit. Resolve current_repository_sha at runtime with the command; preflight prints it. CI receipts apply only to their recorded SHA.",
-  "branch_remote_status": "Prior offline demo source/records chain is accepted through exact main 2125fe57735990849945e338f8e7867229a901d5. Persisted demo candidate is local on work/air-demo-persisted; no PR or exact-head CI exists yet. Writer AIR-DEMO-PERSISTED-20261031 is claimed.",
-  "local_test_status": "Python 3.12.14: 28 focused tests passed with 3 PostgreSQL cases reserved; complete portable suite passed 515 tests with 355 PostgreSQL cases deselected. Infrastructure passed 15 guards with one established Memory-only skip; diagnostics, dependency, compile, JSON and diff checks passed.",
+  "branch_remote_status": "work/air-demo-persisted was merged by PR #81 at 9a45042c86505d4c647aa5b0121542dd0390fe03 on 2026-10-31. feature/mcp-tool-check holds the separately authorized MCP tool check.",
+  "local_test_status": "MCP tool check, Python 3.12: 586 passed, 354 PostgreSQL cases skipped (no local database); infrastructure 16 run, 1 skipped.",
   "pr_number": null,
-  "ci_status": "Pending exact-head PostgreSQL 16/17 PR CI; no CI outcome is claimed for the local candidate.",
-  "merge_status": "AIR_DEMO_PERSISTED_LOCAL_CANDIDATE",
+  "ci_status": "PR #81 exact-head run 41186264393 and merged-main run 41214096359 succeeded. MCP tool check CI pending.",
+  "merge_status": "PR #81 merged and main verified; MCP tool check not merged",
   "external_acceptance_required": false,
   "known_blocker": null,
-  "next_action": "Publish the persisted demo candidate, require exact-head PostgreSQL 16/17 PR CI with zero product skips, guarded merge, merged-main CI, independent records acceptance and writer release.",
+  "next_action": "Run CI on feature/mcp-tool-check, merge when green, then return to AIR-25.",
   "feature_checkpoint_advanced": false,
   "roadmap_expansion": {
     "authorized_at": "2026-10-12",
@@ -23,15 +23,25 @@
     "production_execution_authorized": false
   },
   "persisted_demo_candidate": {
-    "status": "LOCAL_CANDIDATE",
+    "status": "MERGED",
     "writer": "AIR-DEMO-PERSISTED-20261031",
     "base_main_sha": "2125fe57735990849945e338f8e7867229a901d5",
     "scope": "Orchestrate and reload the existing tenant-scoped change, registry, impact, projection and redacted-visualization artifacts from two authenticated persisted snapshots and one explicit registry; emit a hash-bound redacted receipt.",
     "reuse": "Repository-native verified contracts only; no third-party source, translated logic, schema, dependency or model.",
     "local_python": "3.12.14",
-    "focused": {"passed": 28, "postgres_reserved": 3},
-    "portable": {"passed": 515, "postgres_deselected": 355},
-    "infrastructure": {"passed": 15, "skipped": 1, "diagnostics": "passed"},
+    "focused": {
+      "passed": 28,
+      "postgres_reserved": 3
+    },
+    "portable": {
+      "passed": 515,
+      "postgres_deselected": 355
+    },
+    "infrastructure": {
+      "passed": 15,
+      "skipped": 1,
+      "diagnostics": "passed"
+    },
     "postgres_16": "pending_exact_head_ci",
     "postgres_17": "pending_exact_head_ci",
     "prior_failed_ci": {
@@ -42,7 +52,11 @@
       "cause": "Synthetic fixtures used an IP rejected by the established provenance validator and made the rollback registry fail during parsing rather than after the first write.",
       "status": "FIXED_LOCALLY_PENDING_NEW_EXACT_HEAD_CI"
     },
-    "limitations": "No dependency discovery, production observation, network access, external action, repair, approval, deployment or execution authority. Snapshot provenance must already exist and is never invented by the demo."
+    "limitations": "No dependency discovery, production observation, network access, external action, repair, approval, deployment or execution authority. Snapshot provenance must already exist and is never invented by the demo.",
+    "source_pr": 81,
+    "merge_sha": "9a45042c86505d4c647aa5b0121542dd0390fe03",
+    "exact_head_ci": 41186264393,
+    "merged_main_ci": 41214096359
   },
   "air23_progress": {
     "status": "MERGED_AND_VERIFIED",
@@ -187,15 +201,55 @@
       "conclusion": "success"
     },
     "pr_jobs": [
-      {"id": 123907810856, "name": "postgres (16)", "python": "3.12.15", "passed": 866, "failed": 0, "skipped": 0, "conclusion": "success"},
-      {"id": 123907810719, "name": "postgres (17)", "python": "3.12.15", "passed": 866, "failed": 0, "skipped": 0, "conclusion": "success"}
+      {
+        "id": 123907810856,
+        "name": "postgres (16)",
+        "python": "3.12.15",
+        "passed": 866,
+        "failed": 0,
+        "skipped": 0,
+        "conclusion": "success"
+      },
+      {
+        "id": 123907810719,
+        "name": "postgres (17)",
+        "python": "3.12.15",
+        "passed": 866,
+        "failed": 0,
+        "skipped": 0,
+        "conclusion": "success"
+      }
     ],
     "merged_main_jobs": [
-      {"id": 123908755380, "name": "postgres (16)", "python": "3.12.15", "passed": 866, "failed": 0, "skipped": 0, "conclusion": "success"},
-      {"id": 123908755764, "name": "postgres (17)", "python": "3.12.15", "passed": 866, "failed": 0, "skipped": 0, "conclusion": "success"}
+      {
+        "id": 123908755380,
+        "name": "postgres (16)",
+        "python": "3.12.15",
+        "passed": 866,
+        "failed": 0,
+        "skipped": 0,
+        "conclusion": "success"
+      },
+      {
+        "id": 123908755764,
+        "name": "postgres (17)",
+        "python": "3.12.15",
+        "passed": 866,
+        "failed": 0,
+        "skipped": 0,
+        "conclusion": "success"
+      }
     ],
-    "postgres_16": {"passed": 866, "failed": 0, "skipped": 0},
-    "postgres_17": {"passed": 866, "failed": 0, "skipped": 0},
+    "postgres_16": {
+      "passed": 866,
+      "failed": 0,
+      "skipped": 0
+    },
+    "postgres_17": {
+      "passed": 866,
+      "failed": 0,
+      "skipped": 0
+    },
     "database_tests_executed": true,
     "zero_database_skips_required": true,
     "local_product_tests": "515 passed; 351 PostgreSQL cases deselected; demo exact database coverage pending source CI"
@@ -689,8 +743,16 @@
       "records_pr_ci_run": 40039681533,
       "records_merged_main_ci_run": 40039851165,
       "release_receipt": "https://github.com/antonypaul98/-adaptive-integration-runtime/pull/55#issuecomment-6376808637",
-      "postgres_16": {"passed": 834, "failed": 0, "skipped": 0},
-      "postgres_17": {"passed": 834, "failed": 0, "skipped": 0},
+      "postgres_16": {
+        "passed": 834,
+        "failed": 0,
+        "skipped": 0
+      },
+      "postgres_17": {
+        "passed": 834,
+        "failed": 0,
+        "skipped": 0
+      },
       "scope": "Immutable tenant-scoped persistence of the redacted visualization bound to one exact projection; reload revalidates and recomputes both artifacts.",
       "limitations": "No raw dependency metadata, discovery, production observation, credentials or payload access, repair, approval, deployment, external action, agent/tool execution, probability, completeness or safety authority."
     },
@@ -709,8 +771,16 @@
       "records_pr_ci_run": 40066597342,
       "records_merged_main_ci_run": 40066726558,
       "release_receipt": "https://github.com/antonypaul98/-adaptive-integration-runtime/pull/57#issuecomment-6380440705",
-      "postgres_16": {"passed": 841, "failed": 0, "skipped": 0},
-      "postgres_17": {"passed": 841, "failed": 0, "skipped": 0},
+      "postgres_16": {
+        "passed": 841,
+        "failed": 0,
+        "skipped": 0
+      },
+      "postgres_17": {
+        "passed": 841,
+        "failed": 0,
+        "skipped": 0
+      },
       "scope": "Deterministic cycle-safe downstream traversal over one validated explicit dependency projection, with hash-only nodes, edges, cycle components, exact projection binding and explicit coverage limits.",
       "limitations": "No dependency discovery, raw dependency metadata, production observation, credentials or payload access, repair, approval, deployment, external action, agent/tool execution, completeness or safety authority."
     },
@@ -730,8 +800,16 @@
       "records_pr_ci_run": 40082077294,
       "records_merged_main_ci_run": 40082210089,
       "release_receipt": "https://github.com/antonypaul98/-adaptive-integration-runtime/pull/59#issuecomment-6382594250",
-      "postgres_16": {"passed": 843, "failed": 0, "skipped": 0},
-      "postgres_17": {"passed": 843, "failed": 0, "skipped": 0},
+      "postgres_16": {
+        "passed": 843,
+        "failed": 0,
+        "skipped": 0
+      },
+      "postgres_17": {
+        "passed": 843,
+        "failed": 0,
+        "skipped": 0
+      },
       "scope": "One deterministic hash-only shortest-path witness predecessor per reachable recorded node, bounded to the validated explicit projection and reconstructable without copying raw dependency metadata.",
       "limitations": "No dependency discovery, alternative-path completeness claim, raw dependency metadata, production observation, credentials or payload access, repair, approval, deployment, external action, agent/tool execution or safety authority."
     },
@@ -751,8 +829,16 @@
       "records_pr_ci_run": 40130245064,
       "records_merged_main_ci_run": 40130405432,
       "release_receipt": "https://github.com/antonypaul98/-adaptive-integration-runtime/pull/61#issuecomment-6389246410",
-      "postgres_16": {"passed": 845, "failed": 0, "skipped": 0},
-      "postgres_17": {"passed": 845, "failed": 0, "skipped": 0},
+      "postgres_16": {
+        "passed": 845,
+        "failed": 0,
+        "skipped": 0
+      },
+      "postgres_17": {
+        "passed": 845,
+        "failed": 0,
+        "skipped": 0
+      },
       "scope": "Deterministic hash-only manifest of registered nodes unreachable from the selected seeds, plus fixed completeness warnings bound to one validated explicit projection.",
       "limitations": "No dependency discovery, completeness or safety claim, raw dependency metadata, production observation, credentials or payload access, repair, approval, deployment, external action or execution authority."
     },
@@ -772,8 +858,16 @@
       "records_pr_ci_run": 40172502509,
       "records_merged_main_ci_run": 40172624044,
       "release_receipt": "https://github.com/antonypaul98/-adaptive-integration-runtime/pull/63#issuecomment-6394865862",
-      "postgres_16": {"passed": 847, "failed": 0, "skipped": 0},
-      "postgres_17": {"passed": 847, "failed": 0, "skipped": 0},
+      "postgres_16": {
+        "passed": 847,
+        "failed": 0,
+        "skipped": 0
+      },
+      "postgres_17": {
+        "passed": 847,
+        "failed": 0,
+        "skipped": 0
+      },
       "scope": "Deterministic hash-only reachable-node layers grouped by minimum declared hops from the selected seeds, bound to one validated explicit projection.",
       "limitations": "No dependency discovery, importance or risk ranking, probability, completeness or safety claim, raw dependency metadata, production observation, repair, approval, deployment, external action or execution authority."
     },
@@ -792,8 +886,16 @@
       "records_pr_ci_run": 40193175156,
       "records_merged_main_ci_run": 40193307096,
       "release_receipt": "https://github.com/antonypaul98/-adaptive-integration-runtime/pull/65#issuecomment-6397662637",
-      "postgres_16": {"passed": 849, "failed": 0, "skipped": 0},
-      "postgres_17": {"passed": 849, "failed": 0, "skipped": 0},
+      "postgres_16": {
+        "passed": 849,
+        "failed": 0,
+        "skipped": 0
+      },
+      "postgres_17": {
+        "passed": 849,
+        "failed": 0,
+        "skipped": 0
+      },
       "scope": "Deterministic compact hash-only summaries partitioning reachable recorded nodes by the already-selected shortest-path witness seed.",
       "limitations": "A partition reflects one deterministic witness choice only; it is not path completeness, dependency discovery, importance, risk, probability, safety, repair, approval, deployment, external action or execution authority."
     },
@@ -812,8 +914,16 @@
       "records_pr_ci_run": 40244992819,
       "records_merged_main_ci_run": 40245135755,
       "release_receipt": "https://github.com/antonypaul98/-adaptive-integration-runtime/pull/67#issuecomment-6404931769",
-      "postgres_16": {"passed": 851, "failed": 0, "skipped": 0},
-      "postgres_17": {"passed": 851, "failed": 0, "skipped": 0},
+      "postgres_16": {
+        "passed": 851,
+        "failed": 0,
+        "skipped": 0
+      },
+      "postgres_17": {
+        "passed": 851,
+        "failed": 0,
+        "skipped": 0
+      },
       "scope": "Deterministic bounded hash-only summaries for reachable nodes with multiple incoming traversed declared edges in one validated explicit projection.",
       "limitations": "Convergence is limited to reachable traversed declared edges; it is not all-path completeness, dependency discovery, importance, risk, probability, safety, repair, approval, deployment, external action or execution authority."
     },
@@ -832,8 +942,16 @@
       "records_pr_ci_run": 40322651450,
       "records_merged_main_ci_run": 40358153885,
       "release_receipt": "https://github.com/antonypaul98/-adaptive-integration-runtime/pull/69#issuecomment-6421203683",
-      "postgres_16": {"passed": 853, "failed": 0, "skipped": 0},
-      "postgres_17": {"passed": 853, "failed": 0, "skipped": 0},
+      "postgres_16": {
+        "passed": 853,
+        "failed": 0,
+        "skipped": 0
+      },
+      "postgres_17": {
+        "passed": 853,
+        "failed": 0,
+        "skipped": 0
+      },
       "scope": "One deterministic compact hash-only summary of reachable nodes without outgoing traversed declared edges in one validated explicit projection.",
       "limitations": "The declared frontier is not downstream completeness, dependency discovery, importance, risk, probability, safety, repair, approval, deployment, external action or execution authority."
     },
@@ -853,8 +971,16 @@
       "records_pr_ci_run": 40473250761,
       "records_merged_main_ci_run": 40479256326,
       "release_receipt": "https://github.com/antonypaul98/-adaptive-integration-runtime/pull/71#issuecomment-6438056558",
-      "postgres_16": {"passed": 855, "failed": 0, "skipped": 0},
-      "postgres_17": {"passed": 855, "failed": 0, "skipped": 0},
+      "postgres_16": {
+        "passed": 855,
+        "failed": 0,
+        "skipped": 0
+      },
+      "postgres_17": {
+        "passed": 855,
+        "failed": 0,
+        "skipped": 0
+      },
       "scope": "Deterministic compact hash-only summaries for reachable nodes with multiple outgoing traversed declared edges in one validated explicit projection.",
       "limitations": "Declared branching is not alternative-path completeness, dependency discovery, importance, risk, probability, safety, repair, approval, deployment, external action or execution authority."
     },
@@ -873,8 +999,16 @@
       "records_pr_ci_run": 40656700416,
       "records_merged_main_ci_run": 40656899885,
       "release_receipt": "https://github.com/antonypaul98/-adaptive-integration-runtime/pull/74#issuecomment-6464306844",
-      "postgres_16": {"passed": 856, "failed": 0, "skipped": 0},
-      "postgres_17": {"passed": 856, "failed": 0, "skipped": 0},
+      "postgres_16": {
+        "passed": 856,
+        "failed": 0,
+        "skipped": 0
+      },
+      "postgres_17": {
+        "passed": 856,
+        "failed": 0,
+        "skipped": 0
+      },
       "scope": "Deterministic compact count and hash commitments to the distinct reachable target nodes of each declared branch, derived only from traversed declared edges in one validated explicit projection.",
       "limitations": "Target commitments are not alternative-path or dependency completeness, discovery, importance, risk, probability, safety, repair, approval, deployment, external action or execution authority."
     },
@@ -893,8 +1027,16 @@
       "records_pr_ci_run": 40688617301,
       "records_merged_main_ci_run": 40688930065,
       "release_receipt": "https://github.com/antonypaul98/-adaptive-integration-runtime/pull/76#issuecomment-6469155085",
-      "postgres_16": {"passed": 858, "failed": 0, "skipped": 0},
-      "postgres_17": {"passed": 858, "failed": 0, "skipped": 0},
+      "postgres_16": {
+        "passed": 858,
+        "failed": 0,
+        "skipped": 0
+      },
+      "postgres_17": {
+        "passed": 858,
+        "failed": 0,
+        "skipped": 0
+      },
       "scope": "Deterministic compact count and hash commitments to nodes reachable from at least two distinct immediate targets of each reachable declared branch.",
       "limitations": "Branch reach overlap is not path or dependency completeness, discovery, importance, risk, probability, safety, repair, approval, deployment, external action or execution authority."
     },
@@ -907,10 +1049,24 @@
       "source_pr_ci_run": 40850076507,
       "source_merge_sha": "e056d2cda11c5d4cf3ff448449ecef39e7efcc51",
       "source_merged_main_ci_run": 40850408809,
-      "postgres_16": {"passed": 860, "failed": 0, "skipped": 0},
-      "postgres_17": {"passed": 860, "failed": 0, "skipped": 0},
+      "postgres_16": {
+        "passed": 860,
+        "failed": 0,
+        "skipped": 0
+      },
+      "postgres_17": {
+        "passed": 860,
+        "failed": 0,
+        "skipped": 0
+      },
       "scope": "Deterministic compact count and hash commitments to nodes reachable from exactly one immediate target of each reachable declared branch.",
       "limitations": "Branch-exclusive reach is not path or dependency completeness, discovery, importance, risk, probability, safety, repair, approval, deployment, external action or execution authority."
     }
+  },
+  "mcp_tool_check": {
+    "status": "IN_REVIEW",
+    "authorized_at": "2026-12-31",
+    "scope": "Offline comparison of two saved MCP tools/list results with declared-consumer impact, a command line and a GitHub Action. Separate from AIR-23..AIR-34; advances no roadmap checkpoint. No network access, tool calls or repairs.",
+    "docs": "docs/MCP_CHECK.md"
   }
 }

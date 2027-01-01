@@ -1,0 +1,622 @@
+"""Find MCP tool changes that break the agents and workflows relying on them.
+
+Compares two saved ``tools/list`` results using AIR's existing schema
+compatibility rules, then reports which declared consumers are affected. It only
+reads local JSON files: it never contacts an MCP server and never calls a tool.
+"""
+from __future__ import annotations
+
+import argparse
+from collections import Counter, deque
+from dataclasses import asdict, dataclass, field
+import json
+from pathlib import Path
+import re
+import sys
+from types import SimpleNamespace
+from typing import Any, Iterable
+
+from air.change_intelligence import (
+    ANNOTATIONS, ContractError, _Engine, _json, _normalize, _schema_shape)
+
+REPORT_VERSION = 'air-mcp-check-v1'
+MAX_INPUT_BYTES = 8_000_000
+MAX_TOOLS = 2000
+MAX_SCHEMA_NODES = 100_000
+MAX_DEPTH = 60
+LEVELS = ('BREAKING', 'SECURITY', 'REVIEW', 'SAFE')
+FAIL_LEVELS = {'breaking': {'BREAKING', 'SECURITY'},
+               'review': {'BREAKING', 'SECURITY', 'REVIEW'},
+               'never': set()}
+ENGINE_LEVELS = {'BREAKING': 'BREAKING', 'SECURITY_RELEVANT': 'SECURITY',
+                 'REVIEW_REQUIRED': 'REVIEW', 'NON_BREAKING': 'SAFE'}
+# Defaults defined by the MCP specification for omitted tool annotations.
+HINTS = {'readOnlyHint': False, 'destructiveHint': True,
+         'idempotentHint': False, 'openWorldHint': True}
+
+
+class CheckError(ValueError):
+    """An input problem the user can fix. Messages never include file content."""
+
+
+@dataclass
+class Finding:
+    level: str
+    code: str
+    tool: str
+    direction: str  # tool, input or output
+    field: str
+    message: str
+    hint: str = ''
+    affects: list[dict[str, Any]] = field(default_factory=list)
+
+
+# --- Loading -----------------------------------------------------------------
+
+def _pairs(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise CheckError('the JSON contains a duplicate key')
+        result[key] = value
+    return result
+
+
+def _constant(_):
+    raise CheckError('the JSON contains a non-finite number')
+
+
+def load_json(path: Path) -> Any:
+    try:
+        with path.open('rb') as source:
+            raw = source.read(MAX_INPUT_BYTES + 1)
+    except OSError:
+        raise CheckError(f'cannot read {path}') from None
+    if len(raw) > MAX_INPUT_BYTES:
+        raise CheckError(f'{path} is larger than {MAX_INPUT_BYTES} bytes')
+    try:
+        return json.loads(raw.decode('utf-8-sig'), object_pairs_hook=_pairs,
+                          parse_constant=_constant)
+    except CheckError as exc:
+        raise CheckError(f'{path}: {exc}') from None
+    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
+        raise CheckError(f'{path} is not valid JSON') from None
+
+
+def _name(value: Any, what: str) -> str:
+    if (not isinstance(value, str) or not value or len(value) > 256
+            or not value.isprintable()):
+        raise CheckError(f'invalid {what}')
+    return value
+
+
+def parse_tools(value: Any) -> dict[str, dict[str, Any]]:
+    """Accept a tools/list result, its JSON-RPC envelope, or a bare tool list."""
+    if isinstance(value, dict) and isinstance(value.get('result'), dict):
+        value = value['result']
+    if isinstance(value, dict):
+        if value.get('nextCursor'):
+            raise CheckError('the tool list is only one page (nextCursor is set); save every page')
+        value = value.get('tools')
+    if not isinstance(value, list):
+        raise CheckError('expected an MCP tools/list result with a "tools" array')
+    if len(value) > MAX_TOOLS:
+        raise CheckError(f'more than {MAX_TOOLS} tools')
+    tools = {}
+    for tool in value:
+        if not isinstance(tool, dict):
+            raise CheckError('every tool must be a JSON object')
+        name = _name(tool.get('name'), 'tool name')
+        if name in tools:
+            raise CheckError('the same tool name appears twice')
+        if not isinstance(tool.get('inputSchema'), dict):
+            raise CheckError('every tool needs an inputSchema object')
+        if not isinstance(tool.get('outputSchema', {}), dict):
+            raise CheckError('outputSchema must be an object')
+        if not isinstance(tool.get('annotations') or {}, dict):
+            raise CheckError('annotations must be an object')
+        tools[name] = tool
+    return tools
+
+
+# --- Schema preparation --------------------------------------------------------
+
+def _resolve(root: dict, ref: str) -> Any:
+    target: Any = root
+    try:
+        if ref == '#':
+            return root
+        if not ref.startswith('#/'):
+            raise KeyError
+        for token in ref[2:].split('/'):
+            token = token.replace('~1', '/').replace('~0', '~')
+            target = target[int(token)] if isinstance(target, list) else target[token]
+    except (KeyError, IndexError, TypeError, ValueError):
+        raise CheckError('a tool schema has a $ref that cannot be resolved inside that schema') from None
+    return target
+
+
+def _nullable(schema: dict) -> dict:
+    kinds = schema['type'] if isinstance(schema['type'], list) else [schema['type']]
+    result = {**schema, 'type': [*kinds, *([] if 'null' in kinds else ['null'])]}
+    if isinstance(schema.get('enum'), list) and None not in schema['enum']:
+        result['enum'] = [*schema['enum'], None]
+    return result
+
+
+def _simplify(schema: dict) -> dict:
+    """Rewrite equivalent JSON Schema spellings into the forms the engine compares."""
+    if 'const' in schema and 'enum' not in schema:
+        schema = {**{k: v for k, v in schema.items() if k != 'const'}, 'enum': [schema['const']]}
+    for key in ('anyOf', 'oneOf', 'allOf'):
+        options = schema.get(key)
+        if not isinstance(options, list) or not all(isinstance(o, dict) for o in options):
+            continue
+        rest = {k: v for k, v in schema.items() if k != key}
+        if len(options) == 1 and not (rest.keys() & options[0].keys()):
+            return _simplify({**rest, **options[0]})
+        if key == 'allOf' or rest.keys() & {'type', 'enum'}:
+            continue
+        real = [o for o in options if o != {'type': 'null'}]
+        # "X or null" is how Pydantic and Zod describe optional arguments.
+        if (len(real) == 1 and len(options) == 2 and 'type' in real[0]
+                and not (rest.keys() & real[0].keys())):
+            return {**rest, **_nullable(real[0])}
+        if (len(options) > 1 and all(set(o) == {'type'} and isinstance(o['type'], str)
+                                     for o in options)
+                and (key == 'anyOf' or not {'integer', 'number'} <= {o['type'] for o in options})):
+            return {**rest, 'type': sorted({o['type'] for o in options})}
+    return schema
+
+
+def prepare_schema(root: dict) -> dict:
+    """Inline local references and drop text that does not affect compatibility."""
+    budget = [MAX_SCHEMA_NODES]
+
+    def walk(value, stack, depth, mapping=False):
+        budget[0] -= 1
+        if budget[0] < 0 or depth > MAX_DEPTH:
+            raise CheckError('a tool schema is too large or too deeply nested')
+        if isinstance(value, list):
+            return [walk(item, stack, depth + 1) for item in value]
+        if not isinstance(value, dict):
+            return value
+        if mapping:  # keys are argument names, not schema keywords
+            return {k: walk(v, stack, depth + 1) for k, v in value.items()}
+        ref = value.get('$ref')
+        if isinstance(ref, str):
+            siblings = {k: v for k, v in value.items() if k != '$ref' and k not in ANNOTATIONS}
+            if ref in stack:
+                return {'x-recursive-reference': ref}
+            target = walk(_resolve(root, ref), stack + (ref,), depth + 1)
+            if not siblings or not isinstance(target, dict):
+                return target
+            siblings = walk(siblings, stack, depth + 1)
+            if siblings.keys() & target.keys():
+                return {'allOf': [target, siblings]}
+            return {**target, **siblings}
+        result = {}
+        for key, item in value.items():
+            if key in ANNOTATIONS or key in ('$schema', '$defs', 'definitions', '$id', '$comment'):
+                continue
+            if key in ('enum', 'const', 'default'):
+                result[key] = item
+            else:
+                result[key] = walk(item, stack, depth + 1,
+                                   mapping=key in ('properties', 'patternProperties',
+                                                   'dependentSchemas'))
+        return _simplify(result)
+
+    prepared = _normalize(walk(root, (), 0))
+    try:
+        _schema_shape(prepared, '3.1.0')
+    except (ContractError, RecursionError):
+        raise CheckError('a tool schema is not valid JSON Schema') from None
+    return prepared
+
+
+def _descriptions(schema: Any, where: str = '', depth: int = 0) -> dict[str, str]:
+    """Descriptions written directly on arguments, keyed by readable path."""
+    result = {}
+    if not isinstance(schema, dict) or depth > MAX_DEPTH:
+        return result
+    properties = schema.get('properties')
+    for key, item in (properties.items() if isinstance(properties, dict) else ()):
+        here = f'{where}.{key}' if where else key
+        if isinstance(item, dict):
+            if isinstance(item.get('description'), str):
+                result[here] = item['description']
+            result.update(_descriptions(item, here, depth + 1))
+    if isinstance(schema.get('items'), dict):
+        result.update(_descriptions(schema['items'], where + '[]', depth + 1))
+    return result
+
+
+COMPOSITION = ('anyOf', 'oneOf', 'allOf', 'not', 'if', 'then', 'else', 'x-recursive-reference')
+
+
+def _set_aside(old: Any, new: Any) -> tuple[Any, Any]:
+    """Replace schemas the engine cannot judge with a marker that asks for review.
+
+    Without this, comparing a plain object with a list of alternatives would
+    claim that every field was removed, when the alternatives may still have it.
+    """
+    if not isinstance(old, dict) or not isinstance(new, dict) or _json(old) == _json(new):
+        return old, new
+    def alternatives(schema):
+        return {k: schema[k] for k in COMPOSITION if k in schema}
+    a, b = alternatives(old), alternatives(new)
+    if _json(a) != _json(b) and any(
+            side and not schema.keys() & {'type', 'properties'} for side, schema in ((a, old), (b, new))):
+        return {'x-alternatives': old}, {'x-alternatives': new}
+    old, new = dict(old), dict(new)
+    if isinstance(old.get('properties'), dict) and isinstance(new.get('properties'), dict):
+        old['properties'], new['properties'] = dict(old['properties']), dict(new['properties'])
+        for key in old['properties'].keys() & new['properties'].keys():
+            old['properties'][key], new['properties'][key] = _set_aside(
+                old['properties'][key], new['properties'][key])
+    if 'items' in old and 'items' in new:
+        old['items'], new['items'] = _set_aside(old['items'], new['items'])
+    return old, new
+
+
+# --- Comparison ----------------------------------------------------------------
+
+def _readable(location: str) -> tuple[str, str]:
+    """Turn a JSON pointer into (``filters.tags[]``, keyword that changed)."""
+    tokens = [t.replace('~1', '/').replace('~0', '~') for t in location.split('/')[1:]]
+    path, keyword, index = '', '', 0
+    while index < len(tokens):
+        token = tokens[index]
+        if token in ('properties', 'required') and index + 1 < len(tokens):
+            path = f'{path}.{tokens[index + 1]}' if path else tokens[index + 1]
+            index += 2
+        elif token == 'items':
+            path, index = path + '[]', index + 1
+        else:
+            keyword, index = token, index + 1
+    return path, keyword
+
+
+def _show(value: Any) -> str:
+    if isinstance(value, list):
+        return ' or '.join(str(v) if isinstance(v, str) else _json(v) for v in value)
+    text = value if isinstance(value, str) else _json(value)
+    return text if len(text) <= 80 else text[:77] + '...'
+
+
+def _describe(change, where: str, keyword: str, sending: bool) -> tuple[str, str]:
+    """Return (level, sentence). MCP-specific levels override the OpenAPI ones."""
+    level = ENGINE_LEVELS[change.classification.value]
+    old, new = json.loads(change.old_json), json.loads(change.new_json)
+    kind = change.change_type
+    subject = (f'{"argument" if sending else "result field"} "{where}"' if where
+               else 'the input' if sending else 'the result')
+    if kind == 'PROPERTY_REMOVED':
+        # Servers may silently ignore unknown arguments, so this is never safe.
+        return 'BREAKING', f'{subject} was removed'
+    if kind == 'PROPERTY_ADDED':
+        if sending and level != 'BREAKING':
+            return 'SAFE', f'optional {subject} was added'
+        if sending:
+            return 'BREAKING', f'new required {subject} was added'
+        return level, f'{subject} was added'
+    if kind == 'REQUIRED_PROPERTY_ADDED':
+        return level, f'{subject} is now ' + ('required' if sending else 'always present')
+    if kind == 'REQUIRED_PROPERTY_REMOVED':
+        return level, f'{subject} is now optional' if sending else f'{subject} may now be missing'
+    if kind in ('TYPE_CHANGED', 'NULLABILITY_CHANGED') and isinstance(old, (list, type(None))):
+        return level, (f'{subject} changed type from {_show(old) if old else "any"} '
+                       f'to {_show(new) if new else "any"}')
+    if kind == 'ENUM_VALUES_REMOVED':
+        return level, f'{subject} no longer allows {_show(old)}'
+    if kind == 'ENUM_VALUES_ADDED':
+        return level, f'{subject} can now be {_show(new)}'
+    if kind == 'ENUM_CONSTRAINT_CHANGED':
+        return level, (f'{subject} is now limited to {_show(new)}' if change.new_present
+                       else f'{subject} is no longer limited to fixed values')
+    if kind == 'SCHEMA_BOUND_CHANGED':
+        before = _show(old) if change.old_present else 'unset'
+        after = _show(new) if change.new_present else 'unset'
+        return level, f'{keyword} of {subject} changed from {before} to {after}'
+    if kind == 'ADDITIONAL_PROPERTIES_CHANGED':
+        # Only callers sending undeclared arguments are affected by closing an object.
+        return ('REVIEW' if new is False and sending else 'SAFE',
+                f'{subject} now ' + ('rejects' if new is False else 'accepts') + ' undeclared fields')
+    if keyword == 'x-alternatives':
+        return 'REVIEW', f'{subject} changed in a way that needs a person to compare'
+    return 'REVIEW' if level == 'SAFE' else level, f'{keyword or "schema"} of {subject} changed'
+
+
+def _compare_schema(tool: str, old: dict, new: dict, direction: str) -> list[Finding]:
+    # MCP requires tool inputs and results to be objects, so an omitted type is not "any".
+    old = {'type': 'object', **prepare_schema(old)}
+    new = {'type': 'object', **prepare_schema(new)}
+    if _json(old) == _json(new):
+        return []
+    old, new = _set_aside(old, new)
+    sending = direction == 'input'
+    empty = SimpleNamespace(warnings=[])
+    engine = _Engine(empty, empty)
+    try:
+        engine.schema(old, new, '', None, 'request' if sending else 'response')
+    except ContractError:
+        raise CheckError('a tool schema could not be compared') from None
+
+    presence = {c.location for c in engine.changes
+                if c.change_type in ('PROPERTY_ADDED', 'PROPERTY_REMOVED')}
+    findings, moved = [], {}
+    for change in engine.changes:
+        if change.change_type.startswith('REQUIRED_PROPERTY_'):
+            parent, _, key = change.location.rpartition('/required/')
+            if f'{parent}/properties/{key}' in presence:
+                continue  # already reported as an added or removed field
+        where, keyword = _readable(change.location)
+        level, message = _describe(change, where, keyword, sending)
+        finding = Finding(level, change.change_type, tool, direction, where, message)
+        findings.append(finding)
+        if change.location in presence:
+            value = json.loads(change.new_json if change.new_present else change.old_json)
+            parent = change.location.rpartition('/properties/')[0]
+            moved.setdefault(parent, {}).setdefault(change.change_type, []).append(
+                (finding, value.get('type') if isinstance(value, dict) else None))
+    for group in moved.values():
+        gone, came = group.get('PROPERTY_REMOVED', []), group.get('PROPERTY_ADDED', [])
+        if len(gone) == len(came) == 1 and gone[0][1] == came[0][1]:
+            gone[0][0].hint = f'possibly renamed to "{came[0][0].field}"'
+    return findings
+
+
+def _compare_tool(name: str, old: dict, new: dict) -> list[Finding]:
+    findings = _compare_schema(name, old['inputSchema'], new['inputSchema'], 'input')
+    if 'outputSchema' in old and 'outputSchema' in new:
+        findings += _compare_schema(name, old['outputSchema'], new['outputSchema'], 'output')
+    elif 'outputSchema' in old:
+        findings.append(Finding('BREAKING', 'OUTPUT_SCHEMA_REMOVED', name, 'output', '',
+                                'the tool no longer declares a structured result'))
+    elif 'outputSchema' in new:
+        prepare_schema(new['outputSchema'])
+        findings.append(Finding('SAFE', 'OUTPUT_SCHEMA_ADDED', name, 'output', '',
+                                'the tool now declares a structured result'))
+    if (old.get('description') or '') != (new.get('description') or ''):
+        findings.append(Finding('REVIEW', 'DESCRIPTION_CHANGED', name, 'tool', '',
+            'the description changed; models read it to decide when and how to call the tool'))
+    before, after = _descriptions(old['inputSchema']), _descriptions(new['inputSchema'])
+    for path in sorted(before.keys() & after.keys()):
+        if before[path] != after[path]:
+            findings.append(Finding('REVIEW', 'ARGUMENT_DESCRIPTION_CHANGED', name, 'input', path,
+                                    f'the description of argument "{path}" changed'))
+    return findings + _compare_hints(name, old.get('annotations') or {}, new.get('annotations') or {})
+
+
+def _compare_hints(tool: str, old: dict, new: dict) -> list[Finding]:
+    """One finding per tool. Hints are claims by the server, not guarantees."""
+    def traits(hints):
+        value = {k: hints[k] if isinstance(hints.get(k), bool) else d for k, d in HINTS.items()}
+        writes = not value['readOnlyHint']
+        # The specification gives these two meaning only for tools that write.
+        return {'can change data': writes,
+                'can destroy data': writes and value['destructiveHint'],
+                'can reach outside systems': value['openWorldHint'],
+                'is unsafe to retry': writes and not value['idempotentHint']}
+    before, after = traits(old), traits(new)
+    gained = [t for t in after if after[t] and not before[t]]
+    lost = [t for t in after if before[t] and not after[t]]
+    findings = []
+    if gained:
+        findings.append(Finding('REVIEW' if gained == ['is unsafe to retry'] else 'SECURITY',
+            'RISK_INCREASED', tool, 'tool', '', 'the server now says this tool ' + ' and '.join(gained)))
+    if lost:
+        findings.append(Finding('SAFE', 'RISK_REDUCED', tool, 'tool', '',
+            'the server no longer says this tool ' + ' or '.join(lost)))
+    return findings
+
+
+def compare_tools(previous: dict[str, dict], current: dict[str, dict]) -> list[Finding]:
+    findings = []
+    removed, added = sorted(previous.keys() - current.keys()), sorted(current.keys() - previous.keys())
+    for tool in added:
+        prepare_schema(current[tool]['inputSchema'])
+        findings.append(Finding('SAFE', 'TOOL_ADDED', tool, 'tool', '', 'the tool was added'))
+    for tool in removed:
+        shape = _json(prepare_schema(previous[tool]['inputSchema']))
+        twins = [n for n in added if _json(prepare_schema(current[n]['inputSchema'])) == shape]
+        findings.append(Finding('BREAKING', 'TOOL_REMOVED', tool, 'tool', '', 'the tool was removed',
+            hint=f'possibly renamed to "{twins[0]}"' if len(twins) == 1 else ''))
+    for tool in sorted(previous.keys() & current.keys()):
+        findings += _compare_tool(tool, previous[tool], current[tool])
+    findings.sort(key=lambda f: (LEVELS.index(f.level), f.tool, f.direction, f.field, f.code))
+    return findings
+
+
+# --- Who is affected -------------------------------------------------------------
+
+def parse_consumers(value: Any) -> dict[str, dict[str, Any]]:
+    if not isinstance(value, dict) or set(value) != {'consumers'} or not isinstance(value['consumers'], list):
+        raise CheckError('the consumers file must be an object with one "consumers" array')
+    consumers = {}
+    for item in value['consumers']:
+        if not isinstance(item, dict) or not {'name'} <= set(item) <= {'name', 'uses', 'feeds'}:
+            raise CheckError('a consumer may only have "name", "uses" and "feeds"')
+        name = _name(item['name'], 'consumer name')
+        if name in consumers:
+            raise CheckError('the same consumer name appears twice')
+        uses, feeds = item.get('uses', {}), item.get('feeds', [])
+        if not isinstance(uses, dict) or not isinstance(feeds, list):
+            raise CheckError('"uses" must be an object and "feeds" must be an array')
+        for tool, arguments in uses.items():
+            _name(tool, 'tool name in "uses"')
+            if arguments != '*' and not (isinstance(arguments, list)
+                                         and all(isinstance(a, str) and a for a in arguments)):
+                raise CheckError('each tool in "uses" needs "*" or a list of argument names')
+        consumers[name] = {'uses': uses, 'feeds': [_name(f, 'name in "feeds"') for f in feeds]}
+    if any(f not in consumers for c in consumers.values() for f in c['feeds']):
+        raise CheckError('"feeds" names a consumer that is not declared')
+    return consumers
+
+
+def _touches(finding: Finding, arguments: Any) -> bool:
+    if arguments == '*' or finding.direction != 'input' or not finding.field:
+        return True
+    if finding.code in ('PROPERTY_ADDED', 'REQUIRED_PROPERTY_ADDED') and finding.level == 'BREAKING':
+        # A caller that does not send a newly required argument is exactly who breaks.
+        # Inside a nested object that holds only if the caller sends the object.
+        parent = re.sub(r'\.?[^.]*$', '', finding.field)
+        return not parent or any(_related(parent, a) for a in arguments)
+    return any(_related(finding.field, a) for a in arguments)
+
+
+def _related(a: str, b: str) -> bool:
+    def parts(path):
+        return [p for p in re.split(r'\.|\[\]', path) if p]
+    a, b = parts(a), parts(b)
+    shared = min(len(a), len(b))
+    return a[:shared] == b[:shared]
+
+
+def attach_consumers(findings: list[Finding], consumers: dict[str, dict]) -> None:
+    for finding in findings:
+        if finding.level == 'SAFE':
+            continue
+        direct = sorted(n for n, c in consumers.items()
+                        if finding.tool in c['uses'] and _touches(finding, c['uses'][finding.tool]))
+        seen, queue = set(direct), deque((n, [n]) for n in direct)
+        while queue:
+            name, path = queue.popleft()
+            finding.affects.append({'consumer': name, 'direct': len(path) == 1, 'path': path})
+            for target in sorted(consumers[name]['feeds']):
+                if target not in seen:
+                    seen.add(target)
+                    queue.append((target, [*path, target]))
+
+
+# --- Reporting -------------------------------------------------------------------
+
+def check(previous: Any, current: Any, consumers: Any = None, *,
+          fail_on: str = 'breaking', affected_only: bool = False) -> dict[str, Any]:
+    """Compare two tool lists. ``passed`` is the CI verdict."""
+    if fail_on not in FAIL_LEVELS:
+        raise CheckError('fail_on must be breaking, review or never')
+    if affected_only and consumers is None:
+        raise CheckError('affected-only needs a consumers file')
+    old, new = parse_tools(previous), parse_tools(current)
+    findings = compare_tools(old, new)
+    notes = []
+    vague = sorted({f.tool for f in findings if f.code == 'PROPERTY_ADDED' and f.level == 'BREAKING'
+                    and f.direction == 'input' and 'properties' not in old[f.tool]['inputSchema']})
+    if vague:
+        notes.append(f'the baseline does not describe the arguments of {len(vague)} changed tool(s), so '
+                     'their "new required" results may be old arguments: ' + ', '.join(vague))
+    if consumers is not None:
+        declared = parse_consumers(consumers)
+        attach_consumers(findings, declared)
+        for name, consumer in declared.items():
+            for tool in sorted(consumer['uses'].keys() - old.keys()):
+                notes.append(f'{name} declares tool "{tool}", which is not in the baseline')
+    blocking = [f for f in findings if f.level in FAIL_LEVELS[fail_on]
+                and (f.affects or not affected_only)]
+    counts = Counter(f.level for f in findings)
+    return {
+        'report_version': REPORT_VERSION,
+        'passed': not blocking,
+        'fail_on': fail_on,
+        'affected_only': affected_only,
+        'tools': {'previous': len(old), 'current': len(new)},
+        'counts': {level.lower(): counts[level] for level in LEVELS},
+        'blocking_count': len(blocking),
+        'consumers_checked': consumers is not None,
+        'affected_consumers': sorted({a['consumer'] for f in findings for a in f.affects}),
+        'findings': [asdict(f) for f in findings],
+        'notes': notes,
+    }
+
+
+def _affects_text(finding: dict) -> str:
+    return ', '.join(a['consumer'] if a['direct'] else
+                     f'{a["consumer"]} (through {" > ".join(a["path"][:-1])})'
+                     for a in finding['affects'])
+
+
+def _summary(report: dict) -> str:
+    counts = report['counts']
+    return (f'{counts["breaking"]} breaking, {counts["security"]} security, '
+            f'{counts["review"]} to review, {counts["safe"]} safe')
+
+
+def _printable(text: str) -> str:
+    """Keep third-party names on one line so they cannot forge log commands."""
+    return ''.join(c if c.isprintable() else repr(c)[1:-1] for c in text)
+
+
+def render_text(report: dict) -> str:
+    lines = [f'MCP tool check {"passed" if report["passed"] else "FAILED"}: {_summary(report)}']
+    for finding in report['findings']:
+        hint = f' ({finding["hint"]})' if finding['hint'] else ''
+        lines.append(f'{finding["level"]:<8} {finding["tool"]}: {finding["message"]}{hint}')
+        if finding['affects']:
+            lines.append(f'         affects {_affects_text(finding)}')
+    lines += [f'Note: {note}' for note in report['notes']]
+    return '\n'.join(map(_printable, lines)) + '\n'
+
+
+def _markdown(text: str) -> str:
+    """Names come from third-party servers: show them literally, never as markup."""
+    text = re.sub(r'([\\`*_{}\[\]()#+!|~>-])', r'\\\1', _printable(text))
+    return text.replace('&', '&amp;').replace('<', '&lt;').replace('@', '&#64;')
+
+
+def render_markdown(report: dict) -> str:
+    lines = [f'## MCP tool check {"passed" if report["passed"] else "failed"}', '', _summary(report) + '.']
+    if report['affected_consumers']:
+        lines += ['', '**Affected:** ' + ', '.join(map(_markdown, report['affected_consumers']))]
+    if report['findings']:
+        affects = report['consumers_checked']
+        lines += ['', '| Level | Tool | Change |' + (' Affects |' if affects else ''),
+                  '|---|---|---|' + ('---|' if affects else '')]
+        for finding in report['findings']:
+            hint = f' ({finding["hint"]})' if finding['hint'] else ''
+            row = [finding['level'], _markdown(finding['tool']), _markdown(finding['message'] + hint)]
+            if affects:
+                row.append(_markdown(_affects_text(finding)) or 'none declared')
+            lines.append('| ' + ' | '.join(row) + ' |')
+    if report['notes']:
+        lines += [''] + [f'- {_markdown(note)}' for note in report['notes']]
+    return '\n'.join(lines) + '\n'
+
+
+RENDERERS = {'text': render_text, 'markdown': render_markdown,
+             'json': lambda report: json.dumps(report, indent=2, sort_keys=True) + '\n'}
+
+
+def main(argv: Iterable[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog='air-mcp', description='Find MCP tool changes that break your agents.',
+        epilog='Exit codes: 0 passed, 1 blocking changes found, 2 invalid input.')
+    parser.add_argument('baseline', type=Path, help='saved tools/list JSON your agents were built against')
+    parser.add_argument('current', type=Path, help='new tools/list JSON')
+    parser.add_argument('--consumers', type=Path, help='JSON file declaring which agents use which tools')
+    parser.add_argument('--fail-on', choices=tuple(FAIL_LEVELS), default='breaking')
+    parser.add_argument('--affected-only', action='store_true',
+                        help='only fail when a declared consumer is affected')
+    parser.add_argument('--format', choices=tuple(RENDERERS), default='text')
+    parser.add_argument('--summary', type=Path, help='also append a Markdown report to this file')
+    args = parser.parse_args(argv)
+    try:
+        report = check(load_json(args.baseline), load_json(args.current),
+                       load_json(args.consumers) if args.consumers else None,
+                       fail_on=args.fail_on, affected_only=args.affected_only)
+        if args.summary:
+            with args.summary.open('a', encoding='utf-8') as output:
+                output.write(render_markdown(report))
+    except CheckError as exc:
+        sys.stderr.write(f'air-mcp: {exc}\n')
+        return 2
+    except OSError:
+        sys.stderr.write('air-mcp: cannot write the summary file\n')
+        return 2
+    sys.stdout.write(RENDERERS[args.format](report))
+    return 0 if report['passed'] else 1
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

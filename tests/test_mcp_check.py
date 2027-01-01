@@ -1,0 +1,246 @@
+import json
+from pathlib import Path
+
+import pytest
+
+from air.mcp_check import CheckError, check, main, parse_tools, render_markdown, render_text
+
+EXAMPLES = Path(__file__).parents[1] / 'examples' / 'mcp-check'
+STRING = {'type': 'string'}
+
+
+def obj(properties=None, required=(), **extra):
+    return {'type': 'object', 'properties': properties or {}, 'required': list(required), **extra}
+
+
+def tools(schema=None, name='t', **extra):
+    return {'tools': [{'name': name, 'inputSchema': schema or obj(), **extra}]}
+
+
+def found(old, new, **options):
+    return [(f['level'], f['code'], f['field']) for f in check(old, new, **options)['findings']]
+
+
+@pytest.mark.parametrize('old, new, expected', [
+    (obj(), obj({'a': STRING}), ('SAFE', 'PROPERTY_ADDED', 'a')),
+    (obj(), obj({'a': STRING}, ['a']), ('BREAKING', 'PROPERTY_ADDED', 'a')),
+    (obj({'a': STRING}), obj(), ('BREAKING', 'PROPERTY_REMOVED', 'a')),
+    (obj({'a': STRING}, ['a']), obj(), ('BREAKING', 'PROPERTY_REMOVED', 'a')),
+    (obj({'a': STRING}), obj({'a': STRING}, ['a']), ('BREAKING', 'REQUIRED_PROPERTY_ADDED', 'a')),
+    (obj({'a': STRING}, ['a']), obj({'a': STRING}), ('SAFE', 'REQUIRED_PROPERTY_REMOVED', 'a')),
+    (obj({'a': STRING}), obj({'a': {'type': 'integer'}}), ('BREAKING', 'TYPE_CHANGED', 'a')),
+    (obj({'a': {'type': 'integer'}}), obj({'a': {'type': 'number'}}), ('SAFE', 'TYPE_CHANGED', 'a')),
+    (obj({'a': {'enum': ['x', 'y']}}), obj({'a': {'enum': ['x']}}), ('BREAKING', 'ENUM_VALUES_REMOVED', 'a')),
+    (obj({'a': {'enum': ['x']}}), obj({'a': {'enum': ['x', 'y']}}), ('SAFE', 'ENUM_VALUES_ADDED', 'a')),
+    (obj({'n': {'type': 'integer', 'maximum': 9}}), obj({'n': {'type': 'integer', 'maximum': 5}}),
+     ('BREAKING', 'SCHEMA_BOUND_CHANGED', 'n')),
+    (obj({'l': {'type': 'array', 'items': obj({'a': STRING})}}), obj({'l': {'type': 'array', 'items': obj()}}),
+     ('BREAKING', 'PROPERTY_REMOVED', 'l[].a')),
+    (obj(), obj(additionalProperties=False), ('REVIEW', 'ADDITIONAL_PROPERTIES_CHANGED', '')),
+    (obj({'a': {**STRING, 'pattern': 'x'}}), obj({'a': {**STRING, 'pattern': 'y'}}),
+     ('REVIEW', 'UNSUPPORTED_FIELD_CHANGED', 'a')),
+    (obj({'a': {**STRING, 'default': 'x'}}), obj({'a': {**STRING, 'default': 'y'}}),
+     ('REVIEW', 'UNSUPPORTED_FIELD_CHANGED', 'a')),
+])
+def test_input_changes(old, new, expected):
+    assert found(tools(old), tools(new)) == [expected]
+
+
+@pytest.mark.parametrize('old, new, expected', [
+    (obj({'a': STRING}), obj(), ('BREAKING', 'PROPERTY_REMOVED', 'a')),
+    (obj(), obj({'a': STRING}), ('SAFE', 'PROPERTY_ADDED', 'a')),
+    (obj({'a': {'enum': ['x']}}), obj({'a': {'enum': ['x', 'y']}}), ('BREAKING', 'ENUM_VALUES_ADDED', 'a')),
+    (obj({'a': STRING}, ['a']), obj({'a': STRING}), ('BREAKING', 'REQUIRED_PROPERTY_REMOVED', 'a')),
+])
+def test_output_changes_use_the_opposite_direction(old, new, expected):
+    assert found(tools(outputSchema=old), tools(outputSchema=new)) == [expected]
+
+
+@pytest.mark.parametrize('old, new', [
+    ({'type': 'object'}, {'$schema': 'https://json-schema.org/draft/2020-12/schema'}),
+    (obj({'a': {'anyOf': [STRING, {'type': 'null'}]}}), obj({'a': {'type': ['null', 'string']}})),
+    (obj({'a': {'const': 'x'}}), obj({'a': {'enum': ['x']}})),
+    (obj({'a': {'$ref': '#/$defs/A'}}, **{'$defs': {'A': STRING}}), obj({'a': STRING})),
+    (obj({'a': {**STRING, 'title': 'A'}}), obj({'a': STRING})),
+])
+def test_equivalent_schemas_are_not_changes(old, new):
+    assert found(tools(old), tools(new)) == []
+
+
+def test_change_behind_a_shared_definition_is_found():
+    def schema(kind):
+        return obj({'a': {'$ref': '#/$defs/A'}}, **{'$defs': {'A': obj({'b': {'type': kind}})}})
+    assert found(tools(schema('string')), tools(schema('integer'))) == [('BREAKING', 'TYPE_CHANGED', 'a.b')]
+
+
+def test_recursive_definition_is_supported():
+    def schema(kind):
+        node = obj({'v': {'type': kind}, 'next': {'$ref': '#/$defs/N'}})
+        return obj({'n': {'$ref': '#/$defs/N'}}, **{'$defs': {'N': node}})
+    assert found(tools(schema('string')), tools(schema('string'))) == []
+    assert found(tools(schema('string')), tools(schema('integer'))) == [('BREAKING', 'TYPE_CHANGED', 'n.v')]
+
+
+def test_argument_named_like_a_schema_keyword():
+    names = ('description', 'title', '$ref', 'properties', 'required', 'items', 'password', 'default')
+    old = obj({name: STRING for name in names})
+    assert found(tools(old), tools(obj())) == [('BREAKING', 'PROPERTY_REMOVED', n) for n in sorted(names)]
+
+
+def test_alternatives_ask_for_review_without_inventing_removed_fields():
+    plain = obj({'item': obj({'a': STRING})})
+    either = obj({'item': {'anyOf': [obj({'a': STRING}), obj({'b': STRING})]}})
+    assert found(tools(plain), tools(either)) == [('REVIEW', 'UNSUPPORTED_FIELD_CHANGED', 'item')]
+
+
+def test_alternatives_do_not_hide_a_removed_sibling():
+    old = obj({'a': STRING, 'b': STRING})
+    new = obj({'a': STRING}, anyOf=[{'required': ['a']}, {'required': ['c']}])
+    assert ('BREAKING', 'PROPERTY_REMOVED', 'b') in found(tools(old), tools(new))
+
+
+def test_tools_added_removed_and_renamed():
+    schema = obj({'a': STRING}, ['a'])
+    report = check(tools(schema, 'old'), tools(schema, 'new'))
+    assert [(f['level'], f['tool'], f['hint']) for f in report['findings']] == [
+        ('BREAKING', 'old', 'possibly renamed to "new"'), ('SAFE', 'new', '')]
+
+
+def test_renamed_argument_hint():
+    report = check(tools(obj({'query': STRING}, ['query'])), tools(obj({'search': STRING}, ['search'])))
+    assert 'possibly renamed to "search"' in [f['hint'] for f in report['findings']]
+
+
+def test_descriptions_need_review():
+    old = tools(obj({'a': {**STRING, 'description': 'x'}}), description='x')
+    new = tools(obj({'a': {**STRING, 'description': 'y'}}), description='y')
+    assert found(old, new) == [('REVIEW', 'ARGUMENT_DESCRIPTION_CHANGED', 'a'), ('REVIEW', 'DESCRIPTION_CHANGED', '')]
+    assert check(old, new)['passed']
+    assert not check(old, new, fail_on='review')['passed']
+
+
+@pytest.mark.parametrize('old, new, level', [
+    ({'readOnlyHint': True}, {}, 'SECURITY'),
+    ({'destructiveHint': False}, None, 'SECURITY'),
+    ({}, {'readOnlyHint': True}, 'SAFE'),
+    ({'openWorldHint': False}, {'openWorldHint': True}, 'SECURITY'),
+    ({'idempotentHint': True}, {}, 'REVIEW'),
+])
+def test_safety_hints(old, new, level):
+    report = check(tools(annotations=old), tools(annotations=new))
+    assert [f['level'] for f in report['findings']] == [level]
+    assert report['passed'] is (level != 'SECURITY')
+
+
+def test_hints_without_meaning_are_ignored():
+    read = {'readOnlyHint': True}
+    assert found(tools(annotations=read), tools(annotations={**read, 'destructiveHint': False})) == []
+
+
+def consumers(*items):
+    return {'consumers': list(items)}
+
+
+def affected(old, new, declared):
+    return {a['consumer'] for f in check(old, new, declared)['findings'] for a in f['affects']}
+
+
+def test_only_consumers_using_the_argument_are_affected():
+    old, new = tools(obj({'a': STRING, 'b': STRING})), tools(obj({'a': STRING}))
+    declared = consumers({'name': 'uses-a', 'uses': {'t': ['a']}}, {'name': 'uses-b', 'uses': {'t': ['b']}},
+                         {'name': 'uses-all', 'uses': {'t': '*'}}, {'name': 'other', 'uses': {'x': '*'}})
+    assert affected(old, new, declared) == {'uses-b', 'uses-all'}
+
+
+def test_new_required_argument_affects_callers_that_do_not_send_it():
+    declared = consumers({'name': 'c', 'uses': {'t': ['a']}})
+    assert affected(tools(obj({'a': STRING})), tools(obj({'a': STRING, 'z': STRING}, ['z'])), declared) == {'c'}
+
+
+def test_nested_required_argument_affects_only_callers_sending_the_object():
+    old = tools(obj({'a': STRING, 'f': obj({'x': STRING})}))
+    new = tools(obj({'a': STRING, 'f': obj({'x': STRING, 'y': STRING}, ['y'])}))
+    declared = consumers({'name': 'plain', 'uses': {'t': ['a']}}, {'name': 'filters', 'uses': {'t': ['f.x']}})
+    assert affected(old, new, declared) == {'filters'}
+
+
+def test_downstream_path_and_cycle():
+    declared = consumers({'name': 'a', 'uses': {'t': '*'}, 'feeds': ['b']}, {'name': 'b', 'feeds': ['c']},
+                         {'name': 'c', 'feeds': ['a']})
+    report = check(tools(), {'tools': []}, declared)
+    assert [a['path'] for a in report['findings'][0]['affects']] == [['a'], ['a', 'b'], ['a', 'b', 'c']]
+
+
+def test_affected_only_gate_and_stale_declaration():
+    old, new = tools(obj({'a': STRING, 'b': STRING})), tools(obj({'a': STRING}))
+    declared = consumers({'name': 'c', 'uses': {'t': ['a'], 'gone': '*'}})
+    report = check(old, new, declared, affected_only=True)
+    assert report['passed'] and report['counts']['breaking'] == 1
+    assert report['notes'] == ['c declares tool "gone", which is not in the baseline']
+    assert not check(old, new, declared)['passed']
+    with pytest.raises(CheckError):
+        check(old, new, affected_only=True)
+
+
+def test_vague_baseline_is_reported():
+    report = check(tools({'type': 'object'}), tools(obj({'a': STRING}, ['a'])))
+    assert 'does not describe the arguments' in report['notes'][0]
+
+
+def test_accepted_list_shapes():
+    listing = tools()
+    for value in (listing, listing['tools'], {'jsonrpc': '2.0', 'id': 1, 'result': listing}):
+        assert list(parse_tools(value)) == ['t']
+
+
+@pytest.mark.parametrize('value', [
+    None, {}, {'tools': {}}, {'tools': [1]}, {'tools': [{'name': 't'}]}, {**tools(), 'nextCursor': 'x'},
+    {'tools': tools()['tools'] * 2}, tools(name=''), tools(name='a\nb'), tools(annotations=[1]),
+    tools({'$ref': '#/nope'}), tools({'$ref': 'https://example.com/x'}), tools({'type': 'nope'}),
+    tools({'properties': []}), {'error': {'code': 1}},
+])
+def test_invalid_tool_lists_are_rejected(value):
+    with pytest.raises(CheckError):
+        check(value, tools(obj({'a': STRING})))
+
+
+@pytest.mark.parametrize('value', [
+    [], {}, {'consumers': [{}]}, consumers({'name': 'a', 'typo': 1}), consumers({'name': 'a', 'feeds': ['b']}),
+    consumers({'name': 'a', 'uses': {'t': 'a'}}), consumers({'name': 'a'}, {'name': 'a'}),
+])
+def test_invalid_consumers_are_rejected(value):
+    with pytest.raises(CheckError):
+        check(tools(), tools(), value)
+
+
+def test_reports_neutralise_third_party_text():
+    name = 'x|<img src=x> @team [a](http://e)'
+    report = check(tools(obj({'a': {'enum': ['ok', 'v\n::error::forged']}}), name),
+                   tools(obj({'a': {'enum': ['ok']}}), name))
+    assert '\n::error' not in render_text(report)
+    markdown = render_markdown(report)
+    assert '<img' not in markdown and '@team' not in markdown and '[a](' not in markdown
+    assert '\n::error' not in markdown
+
+
+def test_command_line(tmp_path, capsys):
+    paths = [str(EXAMPLES / f'{n}.json') for n in ('baseline', 'current', 'consumers')]
+    summary = tmp_path / 'summary.md'
+    assert main([paths[0], paths[0]]) == 0
+    assert main([paths[0], paths[1], '--consumers', paths[2], '--format', 'json', '--summary', str(summary)]) == 1
+    report = json.loads(capsys.readouterr().out.split('\n', 1)[1])
+    assert report['affected_consumers'] == ['support-agent', 'weekly-summary']
+    assert 'support' in summary.read_text()
+    assert main([paths[0], paths[1], '--fail-on', 'never']) == 0
+    bad = tmp_path / 'bad.json'
+    for content in ('{', '{"tools":[],"tools":[]}', '[NaN]', '[' * 100_000):
+        bad.write_text(content)
+        assert main([str(bad), paths[0]]) == 2
+    assert main([str(tmp_path / 'missing.json'), paths[0]]) == 2
+
+
+def test_results_do_not_depend_on_tool_order():
+    old, new = (json.loads((EXAMPLES / f'{n}.json').read_text()) for n in ('baseline', 'current'))
+    expected = check(old, new)
+    old['tools'].reverse(), new['tools'].reverse()
+    assert check(old, new) == expected

@@ -47,6 +47,7 @@ jobs:
           from air.observer import ContractObserver;
           from air.change_evidence import detect_and_persist;
           from air.change_intelligence import compare_openapi;
+          from air.mcp_check import check;
           from air.dependency_impact import analyze_and_persist, WorkflowEdge;
           from air.mapping_extraction import extract_registered_dependencies;
           from air.repair_proposal import create_proposal, decide, authorization;

@@ -1,0 +1,31 @@
+name: MCP tool check
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  action:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unchanged tools pass
+        uses: ./
+        with:
+          baseline: examples/mcp-check/baseline.json
+          current: examples/mcp-check/baseline.json
+          consumers: examples/mcp-check/consumers.json
+      - name: Breaking tools fail
+        id: breaking
+        continue-on-error: true
+        uses: ./
+        with:
+          baseline: examples/mcp-check/baseline.json
+          current: examples/mcp-check/current.json
+          consumers: examples/mcp-check/consumers.json
+          affected-only: 'true'
+      - name: Confirm the breaking case was blocked
+        env:
+          OUTCOME: ${{ steps.breaking.outcome }}
+        run: test "$OUTCOME" = failure
