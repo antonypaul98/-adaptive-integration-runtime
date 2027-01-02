@@ -194,6 +194,8 @@ You can also write `mcp-consumers.json` yourself, next to the baseline:
 
 - `uses` lists the arguments a consumer sends, such as `filters.tags`. Use `"*"`
   for all of them.
+  A result shown as `env.*` means any value inside `env`, when callers choose the
+  names in it, as with environment variables or headers.
 - `feeds` lists consumers that depend on this one's output.
 - `affected-only: true` fails the build only when a declared consumer is hit.
   Leave it off if the file might be incomplete.
@@ -217,6 +219,10 @@ every consumer of the tool, including those that send the form that still works.
 
 A result can be any kind of value, as MCP allows since version 2026-07-28. If a
 server stops saying what kind of value a result is, that is BREAKING.
+
+Some certain breaks still show as REVIEW: a new rule for values that had none in
+an object with free-form names, rules by position in a list, "no duplicates" and
+"multiple of".
 
 Different spellings of the same rule are not reported, so upgrading the library
 that writes a server's schemas causes fewer false alarms. Zod 4 also adds the

@@ -12,6 +12,7 @@ from collections import Counter, deque
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 import json
+from math import ceil, floor, isfinite
 from pathlib import Path
 import re
 import sys
@@ -189,6 +190,37 @@ def _fixed_values(schema: dict) -> dict:
     return {**schema, 'type': sorted(implied) if len(implied) > 1 else implied.pop()}
 
 
+def _is_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and isfinite(value)
+
+
+# For each end of a range: the inclusive and exclusive keyword, and which way is stricter.
+LIMITS = (('minimum', 'exclusiveMinimum', 1), ('maximum', 'exclusiveMaximum', -1))
+
+
+def _one_limit_per_end(schema: dict) -> dict:
+    """Keep the stricter of an inclusive and an exclusive limit, as an inclusive one for whole numbers."""
+    schema = dict(schema)
+    kinds = schema.get('type')
+    whole = kinds == 'integer' or isinstance(kinds, list) and 'integer' in kinds and all(
+        k in ('integer', 'null') for k in kinds)
+    for inclusive, exclusive, sign in LIMITS:
+        if isinstance(schema.get(exclusive), bool):  # JSON Schema draft 4
+            if schema.pop(exclusive) and inclusive in schema:
+                schema[exclusive] = schema.pop(inclusive)
+        limit = schema.get(exclusive)
+        if not _is_number(limit):
+            continue
+        if whole:  # above 0 is the same as at least 1
+            limit = floor(limit) + 1 if sign > 0 else ceil(limit) - 1
+            del schema[exclusive]
+            if not _is_number(schema.get(inclusive)) or limit * sign > schema[inclusive] * sign:
+                schema[inclusive] = limit
+        elif _is_number(schema.get(inclusive)):
+            del schema[inclusive if limit * sign >= schema[inclusive] * sign else exclusive]
+    return schema
+
+
 def _without_no_ops(schema: dict) -> dict:
     """Drop keywords whose value restricts nothing, and use one spelling for fixed-length lists."""
     schema = dict(schema)
@@ -212,7 +244,7 @@ def _without_no_ops(schema: dict) -> dict:
 
 def _simplify(schema: dict) -> dict:
     """Rewrite equivalent JSON Schema spellings into the forms the engine compares."""
-    schema = _fixed_values(_without_no_ops(schema))
+    schema = _one_limit_per_end(_fixed_values(_without_no_ops(schema)))
     for key in ('anyOf', 'oneOf', 'allOf'):
         options = schema.get(key)
         if not isinstance(options, list) or not all(isinstance(o, dict) for o in options):
@@ -316,6 +348,8 @@ def _descriptions(schema: Any, where: str = '', depth: int = 0) -> dict[str, str
             result.update(_descriptions(item, here, depth + 1))
     if isinstance(schema.get('items'), dict):
         result.update(_descriptions(schema['items'], where + '[]', depth + 1))
+    if isinstance(schema.get('additionalProperties'), dict):
+        result.update(_descriptions(schema['additionalProperties'], f'{where}.*' if where else '*', depth + 1))
     return result
 
 
@@ -391,6 +425,8 @@ def _readable(location: str) -> tuple[str, str]:
             index += 2
         elif token == 'items':
             path, index = path + '[]', index + 1
+        elif token == 'additionalProperties' and index + 1 < len(tokens):
+            path, index = f'{path}.*' if path else '*', index + 1  # any value of a free-form object
         else:
             keyword, index = token, index + 1
     return path, keyword
@@ -458,6 +494,42 @@ def _describe(change, where: str, keyword: str, sending: bool) -> tuple[str, str
     return 'REVIEW' if level == 'SAFE' else level, f'{keyword or "schema"} of {subject} changed'
 
 
+def _compare_limits(tool: str, changes: list, direction: str) -> tuple[list[Finding], set[str]]:
+    """Judge exclusive limits, which may replace inclusive ones. Also returns the locations covered."""
+    keywords = {name: (end, name) for end in LIMITS for name in end[:2]}
+    ends: dict[tuple, dict] = {}
+    for change in changes:
+        parent, _, name = change.location.rpartition('/')
+        # An argument may itself be called "minimum"; its change has another type.
+        if name in keywords and change.change_type in ('SCHEMA_BOUND_CHANGED', 'UNSUPPORTED_FIELD_CHANGED'):
+            ends.setdefault((parent, keywords[name][0]), {})[name] = change
+    findings, covered = [], set()
+    for (parent, (inclusive, exclusive, sign)), pair in ends.items():
+        if exclusive not in pair:
+            continue
+        # Each side has at most one limit per end, so the changes hold all of them.
+        sides = []
+        for side in ('old', 'new'):
+            values = [(json.loads(getattr(c, f'{side}_json')), name == exclusive)
+                      for name, c in pair.items() if getattr(c, f'{side}_present')]
+            sides.append(values[0] if values else None)
+        if not all(side is None or _is_number(side[0]) for side in sides):
+            continue
+        covered |= {change.location for change in pair.values()}
+        before, after = ((float('-inf'), False) if side is None else (side[0] * sign, side[1]) for side in sides)
+        if before == after:
+            continue
+        def text(side):
+            if side is None:
+                return 'unset'
+            return ('' if not side[1] else 'above ' if sign > 0 else 'below ') + _show(side[0])
+        where, sending = _readable(parent)[0], direction == 'input'
+        findings.append(Finding(
+            'BREAKING' if (after > before) == sending else 'SAFE', 'SCHEMA_BOUND_CHANGED', tool, direction, where,
+            f'{inclusive} of {_subject(where, sending)} changed from {text(sides[0])} to {text(sides[1])}'))
+    return findings, covered
+
+
 def _compare_schema(tool: str, old: dict, new: dict, direction: str) -> list[Finding]:
     part = f'{direction}Schema'
     old, new = _prepare('baseline', tool, old, part), _prepare('current', tool, new, part)
@@ -487,10 +559,18 @@ def _compare_prepared(tool: str, old: dict, new: dict, direction: str, location:
                      if c.change_type == 'TYPE_CHANGED'
                      and ('array' in (json.loads(c.old_json) or ['array']))
                      != ('array' in (json.loads(c.new_json) or ['array'])))
-    findings, moved = [], {}
+    findings, covered = _compare_limits(
+        tool, [c for c in engine.changes if not c.location.startswith(relisted)], direction)
+    moved = {}
     for change in engine.changes:
-        if change.location.startswith(relisted):
+        if change.location.startswith(relisted) or change.location in covered:
             continue
+        if change.change_type == 'ADDITIONAL_PROPERTIES_SCHEMA_CHANGED':
+            values = json.loads(change.old_json), json.loads(change.new_json)
+            if all(isinstance(v, dict) for v in values):
+                findings += [f for f in _compare_prepared(tool, *values, direction, change.location)
+                             if f not in findings]
+                continue
         if change.change_type.startswith('REQUIRED_PROPERTY_'):
             parent, _, key = change.location.rpartition('/required/')
             if f'{parent}/properties/{key}' in presence:
@@ -664,7 +744,7 @@ def _related(a: str, b: str) -> bool:
         return [p for p in re.split(r'\.|\[\]', path) if p]
     a, b = parts(a), parts(b)
     shared = min(len(a), len(b))
-    return a[:shared] == b[:shared]
+    return all(x == y or '*' in (x, y) for x, y in zip(a[:shared], b[:shared]))
 
 
 def attach_consumers(findings: list[Finding], consumers: dict[str, dict]) -> None:

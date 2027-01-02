@@ -111,6 +111,94 @@ def test_real_changes_near_equivalent_spellings_are_still_found(old, new, expect
     assert expected in [level for level, _, _ in found(tools(obj({'a': old})), tools(obj({'a': new})))]
 
 
+def mapping(values, **extra):
+    return {'type': 'object', 'additionalProperties': values, **extra}
+
+
+@pytest.mark.parametrize('old, new, sent, returned', [
+    (STRING, {'type': 'integer'}, 'BREAKING', 'BREAKING'),
+    ({'type': 'integer'}, {'type': 'number'}, 'SAFE', 'BREAKING'),
+    ({'enum': ['x', 'y']}, {'enum': ['x']}, 'BREAKING', 'SAFE'),
+    ({'anyOf': [STRING, {'type': 'array', 'items': STRING}]}, STRING, 'BREAKING', 'REVIEW'),
+    ({**STRING, 'pattern': 'x'}, {**STRING, 'pattern': 'y'}, 'REVIEW', 'REVIEW'),
+])
+def test_values_of_a_free_form_object(old, new, sent, returned):
+    old, new = obj({'a': mapping(old)}), obj({'a': mapping(new)})
+    assert [(level, where) for level, _, where in found(tools(old), tools(new))] == [(sent, 'a.*')]
+    result = found(tools(outputSchema=old), tools(outputSchema=new))
+    assert [(level, where) for level, _, where in result] == [(returned, 'a.*')]
+
+
+def test_fields_inside_the_values_of_a_free_form_object():
+    def servers(*required):
+        return tools(obj({'servers': mapping(mapping(obj({n: STRING for n in required}, required)))}))
+    report = check(servers('url'), servers('url', 'key'), {'consumers': [
+        {'name': 'whole', 'uses': {'t': ['servers']}}, {'name': 'inside', 'uses': {'t': ['servers.main.dev.url']}},
+        {'name': 'other', 'uses': {'t': ['name']}}]})
+    assert [(f['level'], f['message']) for f in report['findings']] == [
+        ('BREAKING', 'new required argument "servers.*.*.key" was added')]
+    assert report['affected_consumers'] == ['inside', 'whole']
+
+
+def test_description_inside_a_free_form_object():
+    def described(text):
+        return tools(obj({'a': mapping(obj({'b': {**STRING, 'description': text}}))}))
+    assert found(described('one'), described('two')) == [('REVIEW', 'ARGUMENT_DESCRIPTION_CHANGED', 'a.*.b')]
+
+
+def test_a_free_form_object_that_gains_or_loses_its_value_rule_needs_review():
+    for old, new in ((True, STRING), (STRING, True), (False, STRING), (STRING, False)):
+        assert [f[0] for f in found(tools(obj({'a': mapping(old)})), tools(obj({'a': mapping(new)})))] == ['REVIEW']
+
+
+NUMBER, WHOLE = {'type': 'number'}, {'type': 'integer'}
+
+
+@pytest.mark.parametrize('old, new, sent, returned, message', [
+    (NUMBER, {**NUMBER, 'exclusiveMinimum': 0}, 'BREAKING', 'SAFE', 'minimum of {} changed from unset to above 0'),
+    ({**NUMBER, 'exclusiveMaximum': 9}, {**NUMBER, 'exclusiveMaximum': 5}, 'BREAKING', 'SAFE',
+     'maximum of {} changed from below 9 to below 5'),
+    ({**NUMBER, 'exclusiveMaximum': 5}, NUMBER, 'SAFE', 'BREAKING', 'maximum of {} changed from below 5 to unset'),
+    # The same number, now excluded; then a looser limit written the other way.
+    ({**NUMBER, 'minimum': 0}, {**NUMBER, 'exclusiveMinimum': 0}, 'BREAKING', 'SAFE',
+     'minimum of {} changed from 0 to above 0'),
+    ({**NUMBER, 'exclusiveMinimum': 3}, {**NUMBER, 'minimum': 1}, 'SAFE', 'BREAKING',
+     'minimum of {} changed from above 3 to 1'),
+    (WHOLE, {**WHOLE, 'exclusiveMinimum': 0}, 'BREAKING', 'SAFE', 'minimum of {} changed from unset to 1'),
+    ({**WHOLE, 'type': ['integer', 'null'], 'exclusiveMaximum': 10},
+     {**WHOLE, 'type': ['integer', 'null'], 'exclusiveMaximum': 4.5}, 'BREAKING', 'SAFE',
+     'maximum of {} changed from 9 to 4'),
+])
+def test_exclusive_limits(old, new, sent, returned, message):
+    old, new = obj({'a': old}), obj({'a': new})
+    for listings, level, subject in (
+            ((tools(old), tools(new)), sent, 'argument "a"'),
+            ((tools(outputSchema=old), tools(outputSchema=new)), returned, 'result field "a"')):
+        assert [(f['level'], f['message']) for f in check(*listings)['findings']] == [(level, message.format(subject))]
+
+
+@pytest.mark.parametrize('old, new', [
+    ({**WHOLE, 'minimum': 1}, {**WHOLE, 'exclusiveMinimum': 0}),  # Zod min(1) and positive()
+    ({**WHOLE, 'maximum': 9}, {**WHOLE, 'maximum': 20, 'exclusiveMaximum': 10}),
+    ({**NUMBER, 'minimum': 0, 'exclusiveMinimum': True}, {**NUMBER, 'exclusiveMinimum': 0}),  # draft 4
+    ({**NUMBER, 'minimum': 0, 'exclusiveMinimum': False}, {**NUMBER, 'minimum': 0}),
+    ({**NUMBER, 'exclusiveMinimum': 5}, {**NUMBER, 'exclusiveMinimum': 5, 'minimum': 5}),
+])
+def test_the_same_limit_written_differently_is_not_a_change(old, new):
+    for a, b in ((old, new), (new, old)):
+        assert found(tools(obj({'a': a})), tools(obj({'a': b}))) == []
+        assert found(tools(outputSchema=obj({'a': a})), tools(outputSchema=obj({'a': b}))) == []
+
+
+def test_unusual_limits_do_not_stop_the_check():
+    limits = [{**NUMBER, 'exclusiveMinimum': value} for value in ('5', None, [1])]
+    assert all(found(tools(obj({'a': NUMBER})), tools(obj({'a': limit}))) == [
+        ('REVIEW', 'UNSUPPORTED_FIELD_CHANGED', 'a')] for limit in limits)
+    names = obj({'minimum': NUMBER, 'exclusiveMinimum': NUMBER})
+    assert found(tools(names), tools(obj())) == [
+        ('BREAKING', 'PROPERTY_REMOVED', 'exclusiveMinimum'), ('BREAKING', 'PROPERTY_REMOVED', 'minimum')]
+
+
 def test_javascript_integer_limit_is_one_review_not_a_failure():
     plain, limit = {'type': 'integer'}, 2 ** 53 - 1
     limited = {**plain, 'minimum': -limit, 'maximum': limit}
