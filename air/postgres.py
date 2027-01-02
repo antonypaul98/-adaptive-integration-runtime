@@ -12,12 +12,11 @@ import json
 import os
 from pathlib import Path
 import re
-from typing import Any, Iterator
+from typing import TYPE_CHECKING, Any, Iterator
 from uuid import UUID, uuid4
 
-import psycopg
-from psycopg import sql
-from psycopg.rows import dict_row
+if TYPE_CHECKING:
+    import psycopg
 
 MIGRATION_PATH = Path(__file__).with_name("migrations") / "001_tenant_isolation.sql"
 MAX_PAYLOAD_BYTES = 1_048_576
@@ -25,6 +24,16 @@ MAX_PAYLOAD_BYTES = 1_048_576
 
 class ConfigurationError(ValueError):
     pass
+
+
+def _driver():
+    """Load psycopg on first use: the MCP tool check imports this module but needs no database."""
+    try:
+        import psycopg
+    except ImportError as exc:
+        raise ConfigurationError(
+            "PostgreSQL storage needs psycopg: install adaptive-integration-runtime[postgres]") from exc
+    return psycopg
 
 
 class IdempotencyConflict(ValueError):
@@ -60,7 +69,7 @@ def apply_migrations(connection: psycopg.Connection, *, directory: Path | None =
     Connection must be idle: never commit a caller's unrelated transaction.
     Reruns verify checksums, and failures roll back schema, ledger and data together.
     """
-    if connection.info.transaction_status != psycopg.pq.TransactionStatus.IDLE:
+    if connection.info.transaction_status != _driver().pq.TransactionStatus.IDLE:
         raise ConfigurationError("migrations require an idle connection")
     paths = sorted((directory or MIGRATION_PATH.parent).glob("[0-9][0-9][0-9]_*.sql"))
     if not paths:
@@ -117,6 +126,7 @@ def bind_tenant_login(connection: psycopg.Connection, login: str, tenant: str | 
             raise ConfigurationError("tenant login cannot be rebound")
         connection.execute("""INSERT INTO air_private.tenant_logins(login, tenant_id)
             VALUES (%s, %s) ON CONFLICT (login) DO NOTHING""", (login, tenant_id))
+        sql = _driver().sql
         connection.execute(sql.SQL("GRANT air_runtime TO {}").format(sql.Identifier(login)))
 
 
@@ -135,6 +145,7 @@ class PostgresConfig:
                 raise ConfigurationError("timeouts must be positive bounded integers")
         if not self.dsn:
             raise ConfigurationError("AIR_DATABASE_URL is required")
+        psycopg = _driver()
         try:
             params = psycopg.conninfo.conninfo_to_dict(self.dsn)
         except psycopg.Error:
@@ -166,7 +177,8 @@ class PostgresRepository:
     @contextmanager
     def transaction(self, tenant: str | UUID) -> Iterator[EvidenceTransaction]:
         tenant_id = tenant_uuid(tenant)
-        with psycopg.connect(self.config.dsn, autocommit=True, row_factory=dict_row,
+        psycopg = _driver()
+        with psycopg.connect(self.config.dsn, autocommit=True, row_factory=psycopg.rows.dict_row,
                              connect_timeout=self.config.connect_timeout,
                              application_name="air-evidence") as connection:
             with connection.transaction():

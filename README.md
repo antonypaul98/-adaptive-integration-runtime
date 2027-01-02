@@ -19,7 +19,7 @@ python -m pip install git+https://github.com/antonypaul98/-adaptive-integration-
 ```
 
 Then [try the example and set it up](docs/MCP_CHECK.md), or [see the example files](examples/mcp-check).
-The check reads local JSON only, and never contacts an MCP server or calls a tool.
+It installs no other packages. The check reads local JSON only, and never contacts an MCP server or calls a tool.
 The GitHub Action can also comment on the pull request, alert Slack and
 build a dashboard of past checks.
 
@@ -62,6 +62,9 @@ CI runs the full suite against PostgreSQL 16 and 17 and fails if the database is
 missing. Without that variable, local database tests are explicitly skipped.
 
 ## PostgreSQL provisioning
+
+The MCP tool check needs no database. For the evidence storage below, install the
+PostgreSQL driver too: `python -m pip install '.[postgres]'` in the clone.
 
 1. Provision a dedicated migration administrator. Use its connection to call
    `air.postgres.apply_migrations(connection)` on an idle psycopg connection.
