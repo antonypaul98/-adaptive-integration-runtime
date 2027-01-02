@@ -42,6 +42,8 @@ ENGINE_LEVELS = {'BREAKING': 'BREAKING', 'SECURITY_RELEVANT': 'SECURITY',
 # Defaults defined by the MCP specification for omitted tool annotations.
 HINTS = {'readOnlyHint': False, 'destructiveHint': True,
          'idempotentHint': False, 'openWorldHint': True}
+# How libraries such as TypeBox write "any name" as a pattern.
+ANY_NAME = {'', '.*', '^.*$', '^(.*)$', r'^[\s\S]*$'}
 # Zod 4 puts this limit on every whole number; Zod 3 and other libraries do not.
 JAVASCRIPT_INTEGER_LIMIT = 2 ** 53 - 1
 
@@ -311,8 +313,13 @@ def _without_no_ops(schema: dict) -> dict:
             del schema[key]
     if schema.get('propertyNames') in ({}, True, {'type': 'string'}):  # names are always strings
         del schema['propertyNames']
+    patterns = schema.get('patternProperties')
+    if isinstance(patterns, dict) and len(patterns) == 1 and ANY_NAME >= patterns.keys() and not schema.get('properties'):
+        schema['additionalProperties'] = schema.pop('patternProperties').popitem()[1]
     if schema.get('additionalProperties') == {}:
         schema['additionalProperties'] = True
+    elif schema.get('additionalProperties') == {'not': {}}:
+        schema['additionalProperties'] = False
     return schema
 
 
@@ -715,11 +722,11 @@ def _compare_prepared(tool: str, old: dict, new: dict, direction: str, location:
     for change in changes:
         if change.location in covered:
             continue
-        if change.change_type == 'ADDITIONAL_PROPERTIES_SCHEMA_CHANGED':
-            values = json.loads(change.old_json), json.loads(change.new_json)
-            if all(isinstance(v, dict) for v in values):
-                findings += [f for f in _compare_prepared(tool, *values, direction, change.location)
-                             if f not in findings]
+        if change.change_type.startswith('ADDITIONAL_PROPERTIES_'):
+            path = change.location.removeprefix(location)
+            judged = _compare_free_form(tool, change, _parent(old, path), _parent(new, path), direction)
+            if judged is not None:
+                findings += [f for f in judged if f not in findings]
                 continue
         if change.location.endswith('/x-positions') and change.change_type == 'UNSUPPORTED_FIELD_CHANGED':
             findings += [f for f in _compare_positions(tool, change, direction) if f not in findings]
@@ -749,6 +756,40 @@ def _compare_prepared(tool: str, old: dict, new: dict, direction: str, location:
         if len(gone) == len(came) == 1 and gone[0][1] == came[0][1]:
             gone[0][0].hint = f'possibly renamed to "{came[0][0].field}"'
     return findings
+
+
+def _parent(schema: Any, path: str) -> dict:
+    """The schema holding the keyword at the end of a JSON pointer."""
+    for key in path.split('/')[1:-1]:
+        schema = schema[key.replace('~1', '/').replace('~0', '~')]
+    return schema
+
+
+def _compare_free_form(tool: str, change, old: dict, new: dict, direction: str) -> list[Finding] | None:
+    """Judge the values of an object in which callers choose the names, such as environment variables.
+
+    Returns None when it is not certain which values the change affects.
+    """
+    before, after = json.loads(change.old_json), json.loads(change.new_json)
+    if isinstance(before, dict) and isinstance(after, dict):
+        return _compare_prepared(tool, before, after, direction, change.location)
+    unclear = {*COMPOSITION, 'x-alternatives', 'patternProperties'}
+    if (unclear & (old.keys() | new.keys()) or 'object' not in old.get('type', ())
+            or 'propertyNames' in old and new.get('properties')):
+        return None
+    sending = direction == 'input'
+    if sending and before is True and (not change.location.count('/') > 1
+                                       or old.get('properties') or old.get('required')):
+        return None  # callers were told which fields exist, or that there are none
+    if before is not False and after is not False:
+        return _compare_prepared(tool, *({} if v is True else v for v in (before, after)),
+                                 direction, change.location)
+    if not sending or isinstance(before, bool) and isinstance(after, bool) and after:
+        return None
+    where = _readable(change.location)[0]
+    verb = 'rejects' if after is False else 'accepts'
+    return [Finding('BREAKING' if after is False else 'SAFE', 'ADDITIONAL_PROPERTIES_CHANGED', tool,
+                    direction, where, f'{_subject(where, sending)} now {verb} undeclared fields')]
 
 
 def _compare_positions(tool: str, change, direction: str) -> list[Finding]:

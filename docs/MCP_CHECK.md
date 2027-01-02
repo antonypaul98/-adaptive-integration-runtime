@@ -244,8 +244,12 @@ every consumer of the tool, including those that send the form that still works.
 A result can be any kind of value, as MCP allows since version 2026-07-28. If a
 server stops saying what kind of value a result is, that is BREAKING.
 
-Some certain breaks still show as REVIEW: a new rule for values that had none in
-an object with free-form names.
+When callers choose the names inside an object, as with environment variables, a
+new rule for its values is BREAKING, and so is no longer accepting such names. If
+the baseline lists some of its fields, or this concerns the tool's input as a whole,
+that is REVIEW, because only callers sending unlisted fields are affected.
+
+Some certain breaks still show as REVIEW: a changed rule for names that match a pattern.
 
 Different spellings of the same rule are not reported, so upgrading the library
 that writes a server's schemas causes fewer false alarms. Zod 4 also adds the
