@@ -1,15 +1,15 @@
 {
   "repository": "antonypaul98/-adaptive-integration-runtime",
   "current_checkpoint": "AIR-25 dependency visualization and impact reports",
-  "active_branch": "feature/apache-license",
-  "main_sha_at_start": "37c6f4343ad81975d1f1ebd6aa3419e3f1b5de53",
-  "current_branch_sha": "37c6f4343ad81975d1f1ebd6aa3419e3f1b5de53",
+  "active_branch": "feature/mcp-dashboard",
+  "main_sha_at_start": "99bd98c29c11438e71d01192e2b7a5f110f190c8",
+  "current_branch_sha": "99bd98c29c11438e71d01192e2b7a5f110f190c8",
   "sha_semantics": "observed_* and current_branch_sha are immutable pre-edit observations, not the SHA of the containing commit. Resolve current_repository_sha at runtime with the command; preflight prints it. CI receipts apply only to their recorded SHA.",
-  "branch_remote_status": "PRs #83, #84 and #85 merged. feature/apache-license adds the license.",
-  "local_test_status": "Python 3.12: 604 passed, 354 PostgreSQL cases skipped (no local database).",
+  "branch_remote_status": "PRs #83 to #86 merged. feature/mcp-dashboard adds history and the dashboard.",
+  "local_test_status": "Python 3.12: 619 passed, 354 PostgreSQL cases skipped (no local database).",
   "pr_number": 85,
-  "ci_status": "PR #85 and merged main passed; license change CI is on its own PR.",
-  "merge_status": "PR #85 merged and main verified",
+  "ci_status": "PR #86 and merged main passed; dashboard CI is on its own PR.",
+  "merge_status": "PR #86 merged and main verified",
   "external_acceptance_required": false,
   "known_blocker": null,
   "next_action": "Owner renames the repository to air-mcp in GitHub settings; then update repository here, AGENTS.md and docs/MCP_CHECK.md.",
@@ -1073,6 +1073,9 @@
     "notifications": {
       "source_pr": 85,
       "scope": "Optional, off by default. Sends the report to the GitHub API and a Slack webhook only. Slack delivery not yet tested against a real workspace."
+    },
+    "dashboard": {
+      "scope": "Optional local history file and one static HTML page without scripts or external requests. Not a hosted service."
     }
   },
   "license": {
