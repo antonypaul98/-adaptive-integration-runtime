@@ -5,13 +5,30 @@ that break agents, and names the agents and workflows that are affected.
 
 ## Use it on your computer
 
+You need Python 3.11 or newer and Git. There is nothing to clone:
+
 ```sh
-python -m pip install .
-air-mcp examples/mcp-check/baseline.json examples/mcp-check/current.json \
-  --consumers examples/mcp-check/consumers.json
+python3 -m venv air-mcp-env
+. air-mcp-env/bin/activate
+python -m pip install git+https://github.com/antonypaul98/-adaptive-integration-runtime
 ```
 
-To save a real server's tools, use the official MCP Inspector:
+On Windows, activate with `air-mcp-env\Scripts\activate`. If you use pipx,
+`pipx install` with the same `git+https` address works too.
+
+Try it on the example files:
+
+```sh
+curl -fsS --remote-name-all "https://raw.githubusercontent.com/antonypaul98/-adaptive-integration-runtime/main/examples/mcp-check/{baseline,current,consumers}.json"
+air-mcp baseline.json current.json --consumers consumers.json
+```
+
+This example fails on purpose: it reports 5 breaking changes and who they affect.
+
+## Save a server's tools
+
+Use the official MCP Inspector, which needs a current Node.js 22 or 24. In an
+empty folder:
 
 ```sh
 npm install --no-save @modelcontextprotocol/inspector@2.21.0 @playwright/mcp@0.0.88
@@ -19,10 +36,27 @@ npx mcp-inspector --cli npx playwright-mcp --method tools/list > mcp-baseline.js
 ```
 
 Install both first, as shown: starting a server through `npx -y` can time out while
-it downloads. The second command starts the server, so only run it for servers you trust. Commit
-the saved file: it is the contract your agents were built against.
+it downloads. The second command starts the server, so only run it for servers you trust.
+
+For a server with a web address, install only the Inspector and give it the address:
+
+```sh
+npx mcp-inspector --cli https://example.com/mcp --transport http --method tools/list > mcp-baseline.json
+```
+
+Copy `mcp-baseline.json` to the top folder of your repository and commit it: it
+is the contract your agents were built against. Later, save the list again as
+`current.json` and compare the two:
+
+```sh
+air-mcp mcp-baseline.json current.json
+```
+
+When you have dealt with a change, replace the baseline with the new list.
 
 ## Use it as a GitHub Action
+
+Commit `mcp-baseline.json` first, then add this as `.github/workflows/mcp-tools.yml`:
 
 ```yaml
 name: MCP tools
@@ -37,6 +71,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
       - name: Save the server's current tools
         run: |
           cd "$(mktemp -d)"
@@ -46,8 +83,10 @@ jobs:
         with:
           baseline: mcp-baseline.json
           current: ${{ runner.temp }}/current.json
-          consumers: mcp-consumers.json
 ```
+
+To name the agents affected, [say who uses what](#say-who-uses-what-optional) and
+add `consumers: mcp-consumers.json` under `with`.
 
 Replace `main` with a commit SHA to stop the checker itself from changing. The
 results appear on the workflow run's summary page. The action runs on Linux and
@@ -93,7 +132,8 @@ air-mcp-history add history.jsonl report.json --server "Playwright"
 air-mcp-history page history.jsonl dashboard.html
 ```
 
-In the GitHub Action, keep the history between runs and save the page:
+In the GitHub Action, keep the history between runs and save the page. Leave out
+`consumers`, here and above, if you have no consumers file.
 
 ```yaml
       - uses: actions/cache/restore@v4
@@ -129,6 +169,8 @@ To check several servers, use the same history file with a different
 `server-name` for each. The newest 200 checks per server are kept.
 
 ## Say who uses what (optional)
+
+Save this as `mcp-consumers.json`, next to the baseline:
 
 ```json
 {

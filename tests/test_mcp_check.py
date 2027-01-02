@@ -326,6 +326,45 @@ def test_invalid_consumers_are_rejected(value):
         check(tools(), tools(), value)
 
 
+@pytest.mark.parametrize('previous, current, declared, expected', [
+    ({}, tools(), None, 'baseline: expected an MCP tools/list'),
+    (tools(), {'tools': [*tools()['tools'], {'name': 'send'}]}, None, 'current: tool "send": every tool needs'),
+    (tools(), {'tools': [*tools()['tools'], 1]}, None, 'current: tool number 2: '),
+    (tools({'$ref': '#nope'}), tools(), None, 'baseline: tool "t": inputSchema: $ref "#nope" cannot'),
+    (tools(), tools({'type': 'nope'}), None, 'current: tool "t": inputSchema: the schema is not valid'),
+    (tools(), tools(name='new', schema={'type': 'nope'}), None, 'current: tool "new": inputSchema: '),
+    (tools(name='old', schema={'type': 'nope'}), tools(), None, 'baseline: tool "old": inputSchema: '),
+    (tools(), tools(outputSchema={'type': 'nope'}), None, 'current: tool "t": outputSchema: '),
+    (tools(outputSchema=obj()), tools(outputSchema={'type': 'nope'}), None, 'current: tool "t": outputSchema: '),
+    (tools(), tools(), consumers({'name': 'a', 'typo': 1}), 'consumer number 1: '),
+    (tools(), tools(), consumers({'name': 'a', 'uses': {'send': 'x'}}), 'consumer "a": tool "send" in "uses"'),
+    (tools(), tools(), consumers({'name': 'a', 'feeds': ['b']}), 'consumer "a": "feeds" names "b"'),
+])
+def test_input_errors_name_the_list_and_tool(previous, current, declared, expected):
+    with pytest.raises(CheckError) as error:
+        check(previous, current, declared)
+    assert str(error.value).startswith(expected)
+
+
+def test_unreadable_files_are_explained(tmp_path, capsys):
+    baseline, saved = str(EXAMPLES / 'baseline.json'), tmp_path / 'saved.json'
+    assert main([baseline, str(saved)]) == 2
+    assert 'saved.json does not exist' in capsys.readouterr().err
+    saved.write_text('\n')
+    assert main([baseline, str(saved)]) == 2
+    assert 'saved.json is empty' in capsys.readouterr().err
+    saved.write_text(json.dumps(tools({'$ref': '#\n::error::forged'})))
+    assert main([baseline, str(saved)]) == 2
+    assert '\n::error' not in capsys.readouterr().err
+
+
+@pytest.mark.parametrize('encoding', ['utf-16', 'utf-8-sig'])  # Windows PowerShell 5, Notepad
+def test_lists_saved_on_windows_are_read(tmp_path, encoding):
+    saved = tmp_path / 'saved.json'
+    saved.write_text((EXAMPLES / 'baseline.json').read_text(encoding='utf-8'), encoding=encoding)
+    assert main([str(EXAMPLES / 'baseline.json'), str(saved)]) == 0
+
+
 def test_reports_neutralise_third_party_text():
     name = 'x|<img src=x> @team [a](http://e)'
     report = check(tools(obj({'a': {'enum': ['ok', 'v\n::error::forged']}}), name),
