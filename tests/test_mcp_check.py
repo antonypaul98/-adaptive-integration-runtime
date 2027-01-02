@@ -271,6 +271,76 @@ def test_alternatives_that_may_still_be_accepted_do_not_fail(old, new):
     assert report['counts']['breaking'] == 0 and report['passed']
 
 
+ABC = {'a': STRING, 'b': STRING, 'c': STRING}
+
+
+def one_of(*names):
+    """The form the MCP specification suggests: fields beside alternatives that only require some."""
+    return obj(ABC, anyOf=[{'required': [n]} for n in names])
+
+
+def root(*options, **extra):
+    return {'type': 'object', 'anyOf': list(options), **extra}
+
+
+NEEDS_A, NEEDS_B = obj({'a': STRING}, ['a']), obj({'b': STRING}, ['b'])
+
+
+@pytest.mark.parametrize('old, new, expected', [
+    (one_of('a', 'b', 'c'), one_of('a', 'b'), ['the input no longer accepts an object with c']),
+    (one_of('a', 'b'), obj(ABC, ['a']), ['the input no longer accepts an object with b']),
+    (root(NEEDS_A, NEEDS_B), NEEDS_A, ['the input no longer accepts an object with b']),
+    ({'anyOf': [NEEDS_A, NEEDS_B]}, {'anyOf': [NEEDS_A]}, ['the input no longer accepts an object with b']),
+    (obj(ABC), one_of('a', 'b'), ['the input now needs one of: a; b']),
+    (obj({'x': root(NEEDS_A, NEEDS_B)}), obj({'x': NEEDS_A}), ['argument "x" no longer accepts an object with b']),
+    # A field that is in neither place is gone, whatever happens to the alternatives.
+    (obj(ABC), root(obj({'a': STRING}), obj({'b': STRING})), ['argument "c" was removed']),
+    # A closed object refuses fields that only its alternatives mention.
+    (obj({'a': STRING, 'b': STRING}), obj({'a': STRING}, additionalProperties=False, anyOf=[
+        obj({'b': STRING}), {'required': ['a']}]), ['argument "b" was removed']),
+    # The remaining alternative accepts "b", but no longer says what it means.
+    (root(NEEDS_A, obj({'a': STRING, 'b': STRING}, ['a'])), NEEDS_A, ['argument "b" was removed']),
+])
+def test_alternatives_for_the_whole_input(old, new, expected):
+    findings = check(tools(old), tools(new))['findings']
+    assert [f['message'] for f in findings if f['level'] == 'BREAKING'] == expected
+
+
+@pytest.mark.parametrize('old, new', [
+    (NEEDS_A, root(NEEDS_A, NEEDS_B)),
+    (obj({'x': NEEDS_A}), obj({'x': root(NEEDS_A, NEEDS_B)})),
+    (one_of('a', 'b'), one_of('a', 'b', 'c')),
+    (obj(ABC, ['a']), one_of('a', 'b')),
+])
+def test_new_alternatives_do_not_invent_removed_arguments(old, new):
+    report = check(tools(old), tools(new))
+    assert report['passed'] and report['counts']['review'] == 1
+
+
+def test_a_closed_object_is_not_merged_with_its_alternative():
+    """"additionalProperties" does not see the fields of an alternative, so "b" is refused."""
+    schema = obj({'a': STRING}, additionalProperties=False, anyOf=[obj({'b': STRING})])
+    assert not check(tools(obj({'a': STRING, 'b': STRING})), tools(schema))['passed']
+
+
+@pytest.mark.parametrize('old, new, expected', [
+    # Since MCP 2026-07-28 a result can be any JSON value.
+    ({}, LIST, []),
+    ({'type': 'object'}, {}, ['the result changed type from object to any']),
+    (LIST, {'type': 'array', 'items': {'type': 'integer'}},
+     ['each item of the result changed type from string to integer']),
+    (obj(), LIST, ['the result changed type from object to array']),
+    ({'anyOf': [STRING, LIST]}, {'anyOf': [STRING, LIST, {'type': 'null'}]}, ['the result can now be null']),
+    ({'enum': ['x']}, {'enum': ['x', 'y']}, ['the result can now be y']),
+    (root(NEEDS_A), root(NEEDS_A, NEEDS_B), ['the result can now be an object with b']),
+    # Older servers may leave out the type of an object that lists its fields.
+    (obj({'a': STRING}), {'properties': {'a': STRING}}, []),
+])
+def test_results_of_any_type(old, new, expected):
+    findings = check(tools(outputSchema=old), tools(outputSchema=new))['findings']
+    assert [f['message'] for f in findings if f['level'] in ('BREAKING', 'REVIEW')] == expected
+
+
 def test_removed_alternative_affects_its_users():
     declared = consumers({'name': 'uses-a', 'uses': {'t': ['a']}}, {'name': 'other', 'uses': {'t': ['b']}})
     assert affected(tools(either(STRING, LIST)), tools(obj({'a': STRING})), declared) == {'uses-a'}

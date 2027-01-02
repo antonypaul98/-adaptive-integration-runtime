@@ -20,7 +20,7 @@ from typing import Any, Iterable
 
 from air.change_intelligence import (
     ANNOTATIONS, ContractError, _Engine, _json, _normalize, _schema_shape)
-from air.mcp_alternatives import changed_match, describe, forms, lost_forms
+from air.mcp_alternatives import KEYWORDS, changed_match, combine, describe, forms, lost_forms, needs
 from air.mcp_references import EXTERNAL, References
 
 REPORT_VERSION = 'air-mcp-check-v1'
@@ -216,8 +216,10 @@ def _simplify(schema: dict) -> dict:
         if not isinstance(options, list) or not all(isinstance(o, dict) for o in options):
             continue
         rest = {k: v for k, v in schema.items() if k != key}
-        if len(options) == 1 and not (rest.keys() & options[0].keys()):
-            return _simplify({**rest, **options[0]})
+        if len(options) == 1:
+            combined = combine(rest, options[0])
+            if combined is not None:
+                return _simplify(combined)
         if key == 'allOf' or rest.keys() & {'type', 'enum'}:
             continue
         real = [o for o in options if o != {'type': 'null'}]
@@ -318,6 +320,34 @@ def _descriptions(schema: Any, where: str = '', depth: int = 0) -> dict[str, str
 COMPOSITION = ('anyOf', 'oneOf', 'allOf', 'not', 'if', 'then', 'else', 'x-recursive-reference', EXTERNAL)
 
 
+def _mentioned(schema: dict, keyword: str) -> set[str]:
+    """Names listed under ``keyword`` by any alternative of this schema."""
+    names = set()
+    for key in ('anyOf', 'oneOf', 'allOf'):
+        for option in schema.get(key, ()):
+            if isinstance(option, dict):
+                names |= {*option.get(keyword, ())} | _mentioned(option, keyword)
+    return names
+
+
+def _split_alternatives(old: dict, new: dict) -> tuple[dict, dict]:
+    """Set aside the alternatives of two objects, leaving the fields listed beside them.
+
+    A field that only moved between the two places was neither added nor removed.
+    """
+    def beside(schema, other):
+        rest = {k: v for k, v in schema.items() if k not in ('anyOf', 'oneOf')}
+        fields, required = rest.get('properties', {}), rest.get('required', [])
+        moved = _mentioned(other, 'properties') - other.get('properties', {}).keys()
+        if other.get('additionalProperties') is False:
+            moved = set()  # the object refuses every field not listed beside it
+        rest['properties'] = {k: v for k, v in fields.items() if k not in moved}
+        moved = _mentioned(other, 'required') - {*other.get('required', [])}
+        rest['required'] = [k for k in required if k not in moved]
+        return {**rest, 'x-alternatives': schema}
+    return beside(old, new), beside(new, old)
+
+
 def _set_aside(old: Any, new: Any) -> tuple[Any, Any]:
     """Replace schemas the engine cannot judge with a marker that asks for review.
 
@@ -332,6 +362,9 @@ def _set_aside(old: Any, new: Any) -> tuple[Any, Any]:
     if _json(a) != _json(b) and any(
             side and (EXTERNAL in side or not schema.keys() & {'type', 'properties'}) for side, schema in ((a, old), (b, new))):
         return {'x-alternatives': old}, {'x-alternatives': new}
+    if old.get('type') == new.get('type') == 'object' and any(
+            _json(old.get(k)) != _json(new.get(k)) for k in ('anyOf', 'oneOf')):
+        old, new = _split_alternatives(old, new)
     old, new = dict(old), dict(new)
     if isinstance(old.get('properties'), dict) and isinstance(new.get('properties'), dict):
         old['properties'], new['properties'] = dict(old['properties']), dict(new['properties'])
@@ -368,13 +401,20 @@ def _show(value: Any) -> str:
     return text if len(text) <= 80 else text[:77] + '...'
 
 
+def _subject(where: str, sending: bool) -> str:
+    if not where:
+        return 'the input' if sending else 'the result'
+    if where == '[]':
+        return 'each item of the result'
+    return f'{"argument" if sending else "result field"} "{where}"'
+
+
 def _describe(change, where: str, keyword: str, sending: bool) -> tuple[str, str]:
     """Return (level, sentence). MCP-specific levels override the OpenAPI ones."""
     level = ENGINE_LEVELS[change.classification.value]
     old, new = json.loads(change.old_json), json.loads(change.new_json)
     kind = change.change_type
-    subject = (f'{"argument" if sending else "result field"} "{where}"' if where
-               else 'the input' if sending else 'the result')
+    subject = _subject(where, sending)
     if kind == 'PROPERTY_REMOVED':
         # Servers may silently ignore unknown arguments, so this is never safe.
         return 'BREAKING', f'{subject} was removed'
@@ -418,9 +458,11 @@ def _describe(change, where: str, keyword: str, sending: bool) -> tuple[str, str
 
 def _compare_schema(tool: str, old: dict, new: dict, direction: str) -> list[Finding]:
     part = f'{direction}Schema'
-    # MCP requires tool inputs and results to be objects, so an omitted type is not "any".
-    old = {'type': 'object', **_prepare('baseline', tool, old, part)}
-    new = {'type': 'object', **_prepare('current', tool, new, part)}
+    old, new = _prepare('baseline', tool, old, part), _prepare('current', tool, new, part)
+    # MCP requires inputs to be objects, so an omitted type is not "any". Since version
+    # 2026-07-28 a result can be any JSON value, so there only its fields imply an object.
+    old, new = ({'type': 'object', **s} if direction == 'input' or s.keys() & KEYWORDS['object'] else s
+                for s in (old, new))
     if _json(old) == _json(new):
         return []
     return _compare_prepared(tool, old, new, direction)
@@ -438,8 +480,15 @@ def _compare_prepared(tool: str, old: dict, new: dict, direction: str, location:
 
     presence = {c.location for c in engine.changes
                 if c.change_type in ('PROPERTY_ADDED', 'PROPERTY_REMOVED')}
+    # Once something stops or starts being a list, its items are not a second change.
+    relisted = tuple(c.location.removesuffix('/type') + '/items' for c in engine.changes
+                     if c.change_type == 'TYPE_CHANGED'
+                     and ('array' in (json.loads(c.old_json) or ['array']))
+                     != ('array' in (json.loads(c.new_json) or ['array'])))
     findings, moved = [], {}
     for change in engine.changes:
+        if change.location.startswith(relisted):
+            continue
         if change.change_type.startswith('REQUIRED_PROPERTY_'):
             parent, _, key = change.location.rpartition('/required/')
             if f'{parent}/properties/{key}' in presence:
@@ -488,11 +537,18 @@ def _compare_alternatives(tool: str, change, where: str, direction: str) -> tupl
         if match is not None and match['type'] == form['type']:
             findings += breaking(form, match)
             continue
-        subject = (f'{"argument" if sending else "result field"} "{where}"' if where
-                   else 'the input' if sending else 'the result')
-        findings.append(Finding(
-            'BREAKING', 'ALTERNATIVE_REMOVED' if sending else 'ALTERNATIVE_ADDED', tool, direction, where,
-            f'{subject} {"no longer accepts" if sending else "can now be"} {_show(describe(form))}'))
+        similar = [a for a in accepted if a['type'] == form['type']]
+        changes = breaking(form, similar[0]) if sending and len(similar) == 1 else []
+        if changes and all(f.code == 'PROPERTY_REMOVED' for f in changes):
+            findings += changes  # the value may still be accepted, but these fields are no longer declared
+            continue
+        missing = needs(form, accepted)
+        if missing:
+            problem = f'{"now needs" if sending else "no longer always has"} one of: {"; ".join(missing)}'
+        else:
+            problem = f'{"no longer accepts" if sending else "can now be"} {_show(describe(form))}'
+        findings.append(Finding('BREAKING', 'ALTERNATIVE_REMOVED' if sending else 'ALTERNATIVE_ADDED',
+                                tool, direction, where, f'{_subject(where, sending)} {problem}'))
     unchanged = {_json(f) for f in sent if f not in lost}
     findings = [f for i, f in enumerate(findings) if f not in findings[:i]]
     return findings, bool(lost) and unchanged == {_json(f) for f in accepted}

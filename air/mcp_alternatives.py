@@ -35,6 +35,28 @@ def _is(value: Any, kind: str) -> bool:
     return isinstance(value, CHECKS[kind])
 
 
+def combine(schema: dict, option: dict) -> dict | None:
+    """One schema accepting what both accept; None if merging them could change the meaning."""
+    for closed, other in ((schema, option), (option, schema)):
+        # "additionalProperties" looks only at the fields listed right next to it.
+        if closed.get('additionalProperties', True) is not True and any(
+                key in other and _json(other[key]) != _json(closed.get(key))
+                for key in ('properties', 'patternProperties')):
+            return None
+    result = {**schema, **option}
+    for key in schema.keys() & option.keys():
+        a, b = schema[key], option[key]
+        if _json(a) == _json(b):
+            continue
+        if key == 'required':
+            result[key] = sorted({*a, *b})
+        elif key == 'properties' and not a.keys() & b.keys():
+            result[key] = {**a, **b}
+        else:
+            return None
+    return result
+
+
 def forms(schema: Any) -> list[dict] | None:
     """Split a schema into alternatives of one type each; None if that is not possible."""
     if not isinstance(schema, dict) or EXTERNAL in schema:
@@ -45,9 +67,8 @@ def forms(schema: Any) -> list[dict] | None:
             rest = {k: v for k, v in schema.items() if k not in (key, 'discriminator')}
             result = []
             for option in schema[key]:
-                if not isinstance(option, dict) or rest.keys() & option.keys():
-                    return None
-                split = forms({**rest, **option})
+                combined = combine(rest, option) if isinstance(option, dict) else None
+                split = forms(combined) if combined is not None else None
                 if split is None:
                     return None
                 # A value matching two "oneOf" options is invalid, so an overlap proves nothing.
@@ -173,3 +194,11 @@ def describe(form: dict) -> str:
         names = sorted(required or properties)
         return 'an object' + (f' with {", ".join(names[:4])}' if names else '')
     return form['type']
+
+
+def needs(form: dict, accepted: list[dict]) -> list[str] | None:
+    """What objects must now include, if ``form`` required nothing and every alternative does."""
+    options = [o.get('required') for o in _candidates(form, accepted)]
+    if form['type'] != 'object' or form.get('required') or len(options) < 2 or not all(options):
+        return None
+    return sorted({' and '.join(sorted(names)) for names in options})
