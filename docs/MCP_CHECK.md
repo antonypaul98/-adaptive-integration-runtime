@@ -62,7 +62,16 @@ is the contract your agents were built against. Later, save the list again as
 air-mcp mcp-baseline.json current.json
 ```
 
-When you have dealt with a change, replace the baseline with the new list.
+When you have dealt with the changes, make the new list your baseline:
+
+```sh
+air-mcp-baseline mcp-baseline.json current.json
+```
+
+It shows what changed and saves the new list. If a change is BREAKING or SECURITY
+it keeps the old baseline until you run it again with `--accept`. It also
+keeps the old one if the new list is empty or invalid, for example because the
+server failed to start. Add `--consumers mcp-consumers.json` to see who is affected.
 
 ## Use it as a GitHub Action
 
