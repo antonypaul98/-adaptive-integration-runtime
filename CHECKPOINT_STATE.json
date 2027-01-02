@@ -1,18 +1,18 @@
 {
   "repository": "antonypaul98/-adaptive-integration-runtime",
   "current_checkpoint": "AIR-25 dependency visualization and impact reports",
-  "active_branch": "fix/equivalent-schemas",
-  "main_sha_at_start": "3542b2eb573635df1fc203f8e6f59278bf427a26",
-  "current_branch_sha": "3542b2eb573635df1fc203f8e6f59278bf427a26",
+  "active_branch": "fix/removed-alternatives",
+  "main_sha_at_start": "7c7a85df1a5db26872e7ba2eeacebce5ec52731b",
+  "current_branch_sha": "7c7a85df1a5db26872e7ba2eeacebce5ec52731b",
   "sha_semantics": "observed_* and current_branch_sha are immutable pre-edit observations, not the SHA of the containing commit. Resolve current_repository_sha at runtime with the command; preflight prints it. CI receipts apply only to their recorded SHA.",
-  "branch_remote_status": "PRs #83 to #87 merged. fix/equivalent-schemas stops false failures and a crash on library-generated schemas.",
-  "local_test_status": "Python 3.12: 642 passed, 354 PostgreSQL cases skipped (no local database).",
-  "pr_number": 88,
-  "ci_status": "PR #87 merged; CI for fix/equivalent-schemas is on its own PR.",
-  "merge_status": "PR #87 merged",
+  "branch_remote_status": "PRs #83 to #88 merged. fix/removed-alternatives makes a dropped anyOf/oneOf alternative BREAKING when that is certain.",
+  "local_test_status": "Python 3.12: 659 passed, 354 PostgreSQL cases skipped (no local database).",
+  "pr_number": null,
+  "ci_status": "PR #88 merged with all checks passed; CI for fix/removed-alternatives is on its own PR.",
+  "merge_status": "PR #88 merged",
   "external_acceptance_required": false,
   "known_blocker": null,
-  "next_action": "First-use fix: the repository name starts with a hyphen, so \"cd -adaptive-integration-runtime\" fails after cloning, and docs/MCP_CHECK.md never says to clone. Document a pip install from the Git URL that needs no clone, and test it in a clean environment. Then: input errors should name the tool at fault; a removed anyOf/oneOf alternative is only REVIEW today and passes by default; $anchor and $id references are rejected. Owner action still open: rename the repository to air-mcp, then update repository here, AGENTS.md and docs/MCP_CHECK.md.",
+  "next_action": "First-use fix: the repository name starts with a hyphen, so \"cd -adaptive-integration-runtime\" fails after cloning, and docs/MCP_CHECK.md never says to clone. Document a pip install from the Git URL that needs no clone, and test it in a clean environment. Then: input errors should name the tool at fault; alternatives declared at the root of an input or result schema are still only REVIEW; $anchor and $id references are rejected. Owner action still open: rename the repository to air-mcp, then update repository here, AGENTS.md and docs/MCP_CHECK.md.",
   "feature_checkpoint_advanced": false,
   "roadmap_expansion": {
     "authorized_at": "2026-10-12",
@@ -1085,5 +1085,9 @@
   "mcp_equivalent_schemas": {
     "verified": "Tool lists generated locally with @modelcontextprotocol/sdk 1.32.3 (Zod 3 and Zod 4 schemas) and Pydantic 2.5.3, 2.9.2 and 2.12.0. Fixed-length lists no longer stop the whole check; the three Pydantic versions now compare as identical; the Zod 4 whole-number limit is REVIEW.",
     "unverified": "Other libraries and languages, PostgreSQL tests locally, and $anchor, $id and $dynamicRef references."
+  },
+  "mcp_removed_alternatives": {
+    "verified": "Tool lists generated locally with the official Python SDK (mcp 2.4.1, Pydantic 2.14.4): four dropped or added alternatives that used to be REVIEW are now BREAKING. About 6,000 random schema pairs compared with the jsonschema validator; the reported losses it disputed were overlapping or duplicate oneOf options and values its random sampling missed.",
+    "unverified": "Root-level alternatives, overlapping oneOf options and alternatives under allOf/not/if stay REVIEW. TypeScript SDK output was not re-run for this change. PostgreSQL tests were not run locally."
   }
 }

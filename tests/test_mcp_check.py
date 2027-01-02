@@ -146,6 +146,72 @@ def test_alternatives_do_not_hide_a_removed_sibling():
     assert ('BREAKING', 'PROPERTY_REMOVED', 'b') in found(tools(old), tools(new))
 
 
+LIST = {'type': 'array', 'items': STRING}
+
+
+def kind(name, field):
+    return obj({'kind': {'const': name}, field: STRING}, ['kind', field])
+
+
+def either(*options, key='anyOf', **extra):
+    return obj({'a': {key: list(options), **extra}})
+
+
+@pytest.mark.parametrize('old, new, expected', [
+    (either(STRING, LIST), obj({'a': STRING}), 'argument "a" no longer accepts a list of string'),
+    (either(STRING, LIST), either(STRING, {'type': 'integer'}), 'argument "a" no longer accepts a list of string'),
+    (either(obj({'url': STRING}, ['url']), obj({'path': STRING}, ['path'])),
+     obj({'a': obj({'url': STRING}, ['url'])}), 'argument "a" no longer accepts an object with path'),
+    (either(kind('url', 'u'), kind('file', 'f'), kind('text', 't')), either(kind('url', 'u'), kind('file', 'f')),
+     'argument "a" no longer accepts an object with kind = "text"'),
+    (either(kind('url', 'u'), kind('file', 'f'), kind('text', 't'), key='oneOf', discriminator={'x': 1}),
+     either(kind('url', 'u'), kind('file', 'f'), key='oneOf', discriminator={'x': 2}),
+     'argument "a" no longer accepts an object with kind = "text"'),
+    (obj({'l': {'type': 'array', 'items': {'anyOf': [STRING, LIST]}}}), obj({'l': LIST}),
+     'argument "l[]" no longer accepts a list of string'),
+    # An edited alternative is reported by what changed inside it.
+    (either(STRING, obj({'x': STRING, 'y': STRING})), either(STRING, obj({'x': STRING})),
+     'argument "a.y" was removed'),
+])
+def test_removed_alternative_is_breaking(old, new, expected):
+    report = check(tools(old), tools(new))
+    assert expected in [f['message'] for f in report['findings'] if f['level'] == 'BREAKING']
+    assert not report['passed']
+
+
+def test_removed_alternative_is_reported_once():
+    assert found(tools(either(STRING, LIST)), tools(obj({'a': STRING}))) == [
+        ('BREAKING', 'ALTERNATIVE_REMOVED', 'a')]
+
+
+def test_result_alternatives_use_the_opposite_direction():
+    one, two = obj({'a': STRING}), either(STRING, LIST)
+    assert found(tools(outputSchema=one), tools(outputSchema=two)) == [('BREAKING', 'ALTERNATIVE_ADDED', 'a')]
+    assert check(tools(outputSchema=two), tools(outputSchema=one))['passed']
+
+
+@pytest.mark.parametrize('old, new', [
+    (obj({'a': STRING}), either(STRING, LIST)),
+    (either(STRING, LIST), either(LIST, {'type': 'integer'}, STRING)),
+    # One object split into two that together accept the same values.
+    (obj({'a': obj({'k': {'enum': ['x', 'y']}}, ['k'])}),
+     either(obj({'k': {'const': 'x'}}, ['k']), obj({'k': {'const': 'y'}}, ['k']))),
+    (either({'enum': ['x', 'y']}, LIST), either({'const': 'x'}, {'const': 'y'}, LIST)),
+    (either({'type': 'integer'}, LIST), either({'type': 'number'}, LIST)),
+    (either(LIST, {**STRING, 'pattern': 'x'}), either(LIST, {**STRING, 'pattern': 'y'})),
+    # "x" matched both options, so oneOf never accepted it.
+    (either({'enum': ['x', 'y']}, {'enum': ['x', 'z']}, LIST, key='oneOf'), either({'enum': ['y', 'z']}, LIST)),
+])
+def test_alternatives_that_may_still_be_accepted_do_not_fail(old, new):
+    report = check(tools(old), tools(new))
+    assert report['counts']['breaking'] == 0 and report['passed']
+
+
+def test_removed_alternative_affects_its_users():
+    declared = consumers({'name': 'uses-a', 'uses': {'t': ['a']}}, {'name': 'other', 'uses': {'t': ['b']}})
+    assert affected(tools(either(STRING, LIST)), tools(obj({'a': STRING})), declared) == {'uses-a'}
+
+
 def test_tools_added_removed_and_renamed():
     schema = obj({'a': STRING}, ['a'])
     report = check(tools(schema, 'old'), tools(schema, 'new'))

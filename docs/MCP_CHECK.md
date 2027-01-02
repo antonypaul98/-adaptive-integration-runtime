@@ -149,13 +149,17 @@ To check several servers, use the same history file with a different
 
 | Level | Examples | Fails by default |
 |---|---|---|
-| BREAKING | tool or argument removed, new required argument, narrower type or limit, result field removed | Yes |
+| BREAKING | tool or argument removed, new required argument, narrower type or limit, one accepted form dropped (text or a list becomes only text), result field removed | Yes |
 | SECURITY | the server now says a read-only tool can change or destroy data | Yes |
 | REVIEW | description, default or pattern changed; a schema too complex to judge | With `fail-on: review` |
 | SAFE | new tool, new optional argument, wider type or limit | No |
 
 "Breaking" is judged against callers relying on the saved baseline. An agent that
 re-reads the tool list before every call may adapt to some of these changes.
+
+When an argument accepts several forms, a dropped form is BREAKING only if some
+value is certainly refused. Anything less clear stays REVIEW, including
+alternatives declared for the whole input rather than for one argument.
 
 Different spellings of the same rule are not reported, so upgrading the library
 that writes a server's schemas causes fewer false alarms. Zod 4 also adds the
