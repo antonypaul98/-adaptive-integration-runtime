@@ -1,0 +1,20 @@
+# Changelog
+
+What changed in `air-mcp`, for the people who use it.
+
+## 0.1.0 (not released yet)
+
+Until the first release, install from GitHub and use `air-mcp --version` to see
+which commit you have.
+
+- `air-mcp` compares two saved MCP tool lists, rates each change as breaking,
+  security, review or safe, and names the agents and workflows affected.
+- It judges arguments and results, including nested objects, lists, values with
+  free-form names, limits, alternatives (`anyOf`, `oneOf`) and shared definitions
+  (`$ref`). What it cannot judge with certainty is marked for review.
+- A GitHub Action runs the check, and can comment on the pull request and alert Slack.
+- `air-mcp-history` keeps past results in a local file and builds a dashboard page.
+- `air-mcp-consumers` starts the file that says which agent uses which tool.
+- `--version` on every command shows the installed version and commit.
+- Exit code 1 always means blocking changes. Invalid input or a crash is 2.
+- Installing it brings in no other packages.

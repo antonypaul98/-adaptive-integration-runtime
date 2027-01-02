@@ -19,6 +19,7 @@ from urllib.parse import urlsplit
 
 from air.mcp_check import (LEVELS, REPORT_VERSION, CheckError, _constant, _name, _pairs,
                            _printable, _summary, load_json)
+from air.mcp_version import add_version_option
 
 HISTORY_VERSION = 'air-mcp-history-v1'
 MAX_HISTORY_BYTES = 200_000_000
@@ -261,6 +262,7 @@ def render_page(records: list[dict], *, title: str, generated_at: datetime) -> s
 
 def main(argv: Iterable[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog='air-mcp-history', description='Keep air-mcp results and build a dashboard.')
+    add_version_option(parser)
     commands = parser.add_subparsers(dest='command', required=True)
     add = commands.add_parser('add', help='add one JSON report to the history file')
     add.add_argument('history', type=Path)

@@ -15,6 +15,7 @@ from typing import Any, Iterable
 from air.mcp_check import (CheckError, _in, _name, _prepare, _print, _printable, load_json,
                            parse_consumers, parse_tools)
 from air.mcp_history import _replace
+from air.mcp_version import add_version_option
 
 # With any other rule beside them, the listed arguments may not be all of them.
 PLAIN = {'type', 'properties', 'required', 'additionalProperties', 'minProperties', 'maxProperties'}
@@ -64,6 +65,7 @@ def main(argv: Iterable[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog='air-mcp-consumers',
         description='Add an agent to a consumers file, listing the tools and arguments in a saved tool list.')
+    add_version_option(parser)
     parser.add_argument('baseline', type=Path, help='saved tools/list JSON')
     parser.add_argument('consumers', type=Path, help='consumers file to create or update')
     parser.add_argument('--name', required=True, help='the agent or workflow to add')
