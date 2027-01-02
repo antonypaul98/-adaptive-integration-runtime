@@ -16,6 +16,7 @@ from math import ceil, floor, isfinite
 from pathlib import Path
 import re
 import sys
+import traceback
 from types import SimpleNamespace
 from typing import Any, Iterable
 
@@ -85,6 +86,23 @@ def _constant(_):
     raise CheckError('the JSON contains a non-finite number')
 
 
+def _float(text):
+    value = float(text)
+    if not isfinite(value):
+        raise CheckError('the JSON contains a number that is too large')
+    return value
+
+
+def _whole_characters(value: Any) -> Any:
+    """Replace halves of a character with "?". Servers that cut text by length can split an emoji."""
+    text = json.dumps(value, ensure_ascii=False)
+    try:
+        text.encode()
+    except UnicodeEncodeError:
+        return json.loads(text.encode(errors='replace'), object_pairs_hook=_pairs)
+    return value
+
+
 def load_json(path: Path) -> Any:
     try:
         with path.open('rb') as source:
@@ -100,14 +118,16 @@ def load_json(path: Path) -> Any:
     # Windows PowerShell 5 saves redirected output as UTF-16.
     encoding = 'utf-16' if raw.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)) else 'utf-8-sig'
     try:
-        return json.loads(raw.decode(encoding), object_pairs_hook=_pairs,
-                          parse_constant=_constant)
+        return _whole_characters(json.loads(raw.decode(encoding), object_pairs_hook=_pairs,
+                                            parse_constant=_constant, parse_float=_float))
     except CheckError as exc:
         raise CheckError(f'{path}: {exc}') from None
     except json.JSONDecodeError as exc:
         raise CheckError(f'{path} is not valid JSON: check around line {exc.lineno}') from None
     except (UnicodeDecodeError, RecursionError):
         raise CheckError(f'{path} is not valid JSON') from None
+    except ValueError:  # Python refuses to read whole numbers of thousands of digits
+        raise CheckError(f'{path}: the JSON contains a number that is too large') from None
 
 
 def _name(value: Any, what: str) -> str:
@@ -869,10 +889,16 @@ RENDERERS = {'text': render_text, 'markdown': render_markdown,
              'json': lambda report: json.dumps(report, indent=2, sort_keys=True) + '\n'}
 
 
+def _print(text: str) -> None:
+    """Escape what the output cannot show. Windows often has no Japanese, for example, in a pipe."""
+    encoding = getattr(sys.stdout, 'encoding', None) or 'utf-8'
+    sys.stdout.write(text.encode(encoding, 'backslashreplace').decode(encoding))
+
+
 def main(argv: Iterable[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog='air-mcp', description='Find MCP tool changes that break your agents.',
-        epilog='Exit codes: 0 passed, 1 blocking changes found, 2 invalid input.')
+        epilog='Exit codes: 0 passed, 1 blocking changes found, 2 no result (invalid input or a bug).')
     parser.add_argument('baseline', type=Path, help='saved tools/list JSON your agents were built against')
     parser.add_argument('current', type=Path, help='new tools/list JSON')
     parser.add_argument('--consumers', type=Path, help='JSON file declaring which agents use which tools')
@@ -898,7 +924,11 @@ def main(argv: Iterable[str] | None = None) -> int:
     except OSError:
         sys.stderr.write('air-mcp: cannot write the summary or report file\n')
         return 2
-    sys.stdout.write(RENDERERS[args.format](report))
+    except Exception:  # Python would exit with 1, which means "blocking changes found"
+        traceback.print_exc()
+        sys.stderr.write('air-mcp: stopped by a bug in air-mcp, so there is no result. Please report it.\n')
+        return 2
+    _print(RENDERERS[args.format](report))
     return 0 if report['passed'] else 1
 
 

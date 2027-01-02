@@ -1,5 +1,8 @@
 import json
+import os
 from pathlib import Path
+import subprocess
+import sys
 
 import pytest
 
@@ -618,3 +621,53 @@ def test_results_do_not_depend_on_tool_order():
     expected = check(old, new)
     old['tools'].reverse(), new['tools'].reverse()
     assert check(old, new) == expected
+
+
+# --- A crash must never look like "blocking changes found" (exit code 1) -----------
+
+@pytest.mark.parametrize('style, shown', [('text', r'\u691c\u7d22'), ('markdown', r'u691c'), ('json', r'\u691c')])
+def test_names_the_output_cannot_show_do_not_fail_the_check(tmp_path, style, shown):
+    old, new = tmp_path / 'old.json', tmp_path / 'new.json'
+    old.write_text('{"tools": []}')
+    new.write_text(json.dumps(tools(name='検索'), ensure_ascii=False), encoding='utf-8')
+    # The encoding Windows uses in the Americas and Western Europe when output goes to a file or a pipe.
+    result = subprocess.run([sys.executable, '-m', 'air.mcp_check', str(old), str(new), '--format', style],
+                            env={**os.environ, 'PYTHONIOENCODING': 'cp1252'}, cwd=EXAMPLES.parents[1],
+                            capture_output=True, timeout=60)
+    assert result.returncode == 0, result.stderr.decode()
+    assert shown in result.stdout.decode('cp1252')
+
+
+@pytest.mark.parametrize('number', ['1e400', '-1e400', '9' * 5000], ids=['large', 'small', 'long'])
+def test_a_number_too_large_to_read_is_explained(tmp_path, capsys, number):
+    saved = tmp_path / 'saved.json'
+    saved.write_text(json.dumps(tools(obj({'n': {'type': 'number', 'maximum': 7}}))).replace('7', number))
+    assert main([str(saved), str(saved)]) == 2
+    assert 'number that is too large' in capsys.readouterr().err
+
+
+def test_half_an_emoji_does_not_stop_the_check(tmp_path, capsys):
+    old, new = tmp_path / 'old.json', tmp_path / 'new.json'
+    old.write_text(json.dumps(tools(obj({'a': {'enum': ['x', 'cut \ud83d']}}), description='cut \ud83d')))
+    new.write_text(json.dumps(tools(obj({'a': {'enum': ['x']}}), description='cut \ud83d')))
+    assert main([str(old), str(new)]) == 1
+    output = capsys.readouterr().out
+    assert '1 breaking, 0 security, 0 to review' in output
+    assert 'argument "a" no longer allows cut ?' in output
+
+
+def test_a_whole_emoji_is_left_alone(tmp_path, capsys):
+    old, new = tmp_path / 'old.json', tmp_path / 'new.json'
+    old.write_text(json.dumps(tools(obj({'a': {'enum': ['x', '😀']}}))))
+    new.write_text(json.dumps(tools(obj({'a': {'enum': ['x']}}))))
+    assert main([str(old), str(new)]) == 1
+    assert 'no longer allows 😀' in capsys.readouterr().out
+
+
+def test_a_bug_in_the_checker_is_not_reported_as_a_breaking_change(monkeypatch, capsys):
+    def broken(*_, **__):
+        raise RuntimeError('unexpected')
+    monkeypatch.setattr('air.mcp_check.check', broken)
+    assert main([str(EXAMPLES / 'baseline.json'), str(EXAMPLES / 'baseline.json')]) == 2
+    captured = capsys.readouterr()
+    assert 'there is no result' in captured.err and not captured.out
