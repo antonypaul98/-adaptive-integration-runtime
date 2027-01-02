@@ -1,18 +1,18 @@
 {
   "repository": "antonypaul98/-adaptive-integration-runtime",
   "current_checkpoint": "AIR-25 dependency visualization and impact reports",
-  "active_branch": "feature/mcp-dashboard",
-  "main_sha_at_start": "99bd98c29c11438e71d01192e2b7a5f110f190c8",
-  "current_branch_sha": "99bd98c29c11438e71d01192e2b7a5f110f190c8",
+  "active_branch": "fix/equivalent-schemas",
+  "main_sha_at_start": "3542b2eb573635df1fc203f8e6f59278bf427a26",
+  "current_branch_sha": "3542b2eb573635df1fc203f8e6f59278bf427a26",
   "sha_semantics": "observed_* and current_branch_sha are immutable pre-edit observations, not the SHA of the containing commit. Resolve current_repository_sha at runtime with the command; preflight prints it. CI receipts apply only to their recorded SHA.",
-  "branch_remote_status": "PRs #83 to #86 merged. feature/mcp-dashboard adds history and the dashboard.",
-  "local_test_status": "Python 3.12: 619 passed, 354 PostgreSQL cases skipped (no local database).",
-  "pr_number": 85,
-  "ci_status": "PR #86 and merged main passed; dashboard CI is on its own PR.",
-  "merge_status": "PR #86 merged and main verified",
+  "branch_remote_status": "PRs #83 to #87 merged. fix/equivalent-schemas stops false failures and a crash on library-generated schemas.",
+  "local_test_status": "Python 3.12: 642 passed, 354 PostgreSQL cases skipped (no local database).",
+  "pr_number": 88,
+  "ci_status": "PR #87 merged; CI for fix/equivalent-schemas is on its own PR.",
+  "merge_status": "PR #87 merged",
   "external_acceptance_required": false,
   "known_blocker": null,
-  "next_action": "Owner renames the repository to air-mcp in GitHub settings; then update repository here, AGENTS.md and docs/MCP_CHECK.md.",
+  "next_action": "First-use fix: the repository name starts with a hyphen, so \"cd -adaptive-integration-runtime\" fails after cloning, and docs/MCP_CHECK.md never says to clone. Document a pip install from the Git URL that needs no clone, and test it in a clean environment. Then: input errors should name the tool at fault; a removed anyOf/oneOf alternative is only REVIEW today and passes by default; $anchor and $id references are rejected. Owner action still open: rename the repository to air-mcp, then update repository here, AGENTS.md and docs/MCP_CHECK.md.",
   "feature_checkpoint_advanced": false,
   "roadmap_expansion": {
     "authorized_at": "2026-10-12",
@@ -1081,5 +1081,9 @@
   "license": {
     "spdx": "Apache-2.0",
     "approval": "Repository owner's approval relayed by the user on 2027-01-01."
+  },
+  "mcp_equivalent_schemas": {
+    "verified": "Tool lists generated locally with @modelcontextprotocol/sdk 1.32.3 (Zod 3 and Zod 4 schemas) and Pydantic 2.5.3, 2.9.2 and 2.12.0. Fixed-length lists no longer stop the whole check; the three Pydantic versions now compare as identical; the Zod 4 whole-number limit is REVIEW.",
+    "unverified": "Other libraries and languages, PostgreSQL tests locally, and $anchor, $id and $dynamicRef references."
   }
 }

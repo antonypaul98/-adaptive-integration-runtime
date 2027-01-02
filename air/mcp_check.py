@@ -15,6 +15,7 @@ import re
 import sys
 from types import SimpleNamespace
 from typing import Any, Iterable
+from urllib.parse import unquote
 
 from air.change_intelligence import (
     ANNOTATIONS, ContractError, _Engine, _json, _normalize, _schema_shape)
@@ -33,6 +34,8 @@ ENGINE_LEVELS = {'BREAKING': 'BREAKING', 'SECURITY_RELEVANT': 'SECURITY',
 # Defaults defined by the MCP specification for omitted tool annotations.
 HINTS = {'readOnlyHint': False, 'destructiveHint': True,
          'idempotentHint': False, 'openWorldHint': True}
+# Zod 4 puts this limit on every whole number; Zod 3 and other libraries do not.
+JAVASCRIPT_INTEGER_LIMIT = 2 ** 53 - 1
 
 
 class CheckError(ValueError):
@@ -129,7 +132,7 @@ def _resolve(root: dict, ref: str) -> Any:
         if not ref.startswith('#/'):
             raise KeyError
         for token in ref[2:].split('/'):
-            token = token.replace('~1', '/').replace('~0', '~')
+            token = unquote(token).replace('~1', '/').replace('~0', '~')
             target = target[int(token)] if isinstance(target, list) else target[token]
     except (KeyError, IndexError, TypeError, ValueError):
         raise CheckError('a tool schema has a $ref that cannot be resolved inside that schema') from None
@@ -144,10 +147,62 @@ def _nullable(schema: dict) -> dict:
     return result
 
 
+def _kind(value: Any) -> str:
+    """The narrowest JSON Schema type of a literal value."""
+    for kind, types in (('null', type(None)), ('boolean', bool), ('integer', int),
+                        ('string', str), ('array', list), ('object', dict)):
+        if isinstance(value, types):
+            return kind
+    return 'integer' if value.is_integer() else 'number'
+
+
+def _fixed_values(schema: dict) -> dict:
+    """Treat ``const`` as a one-value enum, and name the type its values imply.
+
+    Libraries differ on whether they write the type next to the values.
+    """
+    if 'const' in schema and ('enum' not in schema or isinstance(schema['enum'], list)
+                              and _json(schema['const']) in map(_json, schema['enum'])):
+        schema = {**{k: v for k, v in schema.items() if k != 'const'}, 'enum': [schema['const']]}
+    values = schema.get('enum')
+    if not isinstance(values, list) or not values:
+        return schema
+    implied = {_kind(v) for v in values}
+    if 'number' in implied:
+        implied.discard('integer')
+    declared = schema.get('type', sorted(implied))
+    allowed = {k for k in (declared if isinstance(declared, list) else [declared]) if isinstance(k, str)}
+    if 'number' in allowed:
+        allowed.add('integer')
+    if not implied <= allowed:
+        return schema
+    return {**schema, 'type': sorted(implied) if len(implied) > 1 else implied.pop()}
+
+
+def _without_no_ops(schema: dict) -> dict:
+    """Drop keywords whose value restricts nothing, and use one spelling for fixed-length lists."""
+    schema = dict(schema)
+    if isinstance(schema.get('items'), list):  # JSON Schema draft 7 and earlier
+        schema['prefixItems'] = schema.pop('items')
+        if 'additionalItems' in schema:
+            schema['items'] = schema.pop('additionalItems')
+    positions, longest = schema.get('prefixItems'), schema.get('maxItems')
+    if (isinstance(positions, list) and isinstance(longest, (int, float))
+            and longest <= len(positions)):
+        schema.pop('items', None)  # no room for further items, so their rule never applies
+    for key in ('minLength', 'minItems', 'minProperties', 'uniqueItems'):
+        if schema.get(key) in (0, False):
+            del schema[key]
+    if schema.get('propertyNames') in ({}, True, {'type': 'string'}):  # names are always strings
+        del schema['propertyNames']
+    if schema.get('additionalProperties') == {}:
+        schema['additionalProperties'] = True
+    return schema
+
+
 def _simplify(schema: dict) -> dict:
     """Rewrite equivalent JSON Schema spellings into the forms the engine compares."""
-    if 'const' in schema and 'enum' not in schema:
-        schema = {**{k: v for k, v in schema.items() if k != 'const'}, 'enum': [schema['const']]}
+    schema = _fixed_values(_without_no_ops(schema))
     for key in ('anyOf', 'oneOf', 'allOf'):
         options = schema.get(key)
         if not isinstance(options, list) or not all(isinstance(o, dict) for o in options):
@@ -191,7 +246,8 @@ def prepare_schema(root: dict) -> dict:
             target = walk(_resolve(root, ref), stack + (ref,), depth + 1)
             if not siblings or not isinstance(target, dict):
                 return target
-            siblings = walk(siblings, stack, depth + 1)
+            siblings = {k: v for k, v in walk(siblings, stack, depth + 1).items()
+                        if k not in target or _json(v) != _json(target[k])}
             if siblings.keys() & target.keys():
                 return {'allOf': [target, siblings]}
             return {**target, **siblings}
@@ -316,6 +372,11 @@ def _describe(change, where: str, keyword: str, sending: bool) -> tuple[str, str
         return level, (f'{subject} is now limited to {_show(new)}' if change.new_present
                        else f'{subject} is no longer limited to fixed values')
     if kind == 'SCHEMA_BOUND_CHANGED':
+        if level == 'BREAKING' and not (change.old_present and change.new_present) and abs(
+                new if change.new_present else old) == JAVASCRIPT_INTEGER_LIMIT:
+            return 'REVIEW', (f'{subject} ' + ('now has' if change.new_present else 'no longer has')
+                              + ' the standard JavaScript whole-number limit (2^53 - 1), '
+                                'which only matters for very large numbers')
         before = _show(old) if change.old_present else 'unset'
         after = _show(new) if change.new_present else 'unset'
         return level, f'{keyword} of {subject} changed from {before} to {after}'
@@ -354,6 +415,8 @@ def _compare_schema(tool: str, old: dict, new: dict, direction: str) -> list[Fin
         where, keyword = _readable(change.location)
         level, message = _describe(change, where, keyword, sending)
         finding = Finding(level, change.change_type, tool, direction, where, message)
+        if finding in findings:
+            continue  # the same sentence covers both the minimum and the maximum
         findings.append(finding)
         if change.location in presence:
             value = json.loads(change.new_json if change.new_present else change.old_json)
