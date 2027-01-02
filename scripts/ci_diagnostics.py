@@ -19,7 +19,7 @@ subprocess.run([sys.executable, '-m', 'pip', 'check'], check=True)
 module = state['diagnostic_import']
 importlib.import_module(module)
 print(f'Import OK: {module}', flush=True)
-if state['repository'].endswith('/-adaptive-integration-runtime'):
+if state['repository'].endswith(('/-adaptive-integration-runtime', '/air-mcp')):
     migration_files = [p for p in importlib.resources.files('air').joinpath('migrations').iterdir()
                        if p.name.endswith('.sql')]
     if not migration_files:

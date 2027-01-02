@@ -193,3 +193,7 @@ pure change → impact → projection → redacted-visualization path over check
 local JSON fixtures. It performs no network access or action and makes coverage
 limits explicit. This demo is separate from full product completion and from
 the PostgreSQL-backed authoritative evidence path.
+
+## License
+
+[Apache License 2.0](LICENSE).
