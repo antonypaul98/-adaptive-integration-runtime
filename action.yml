@@ -25,6 +25,15 @@ inputs:
   slack-webhook:
     description: Optional Slack incoming webhook, from a secret. Sends a message when the check fails.
     default: ''
+  history:
+    description: Optional file that keeps past results. Save it between runs, for example with actions/cache.
+    default: ''
+  dashboard:
+    description: Optional path for an HTML dashboard built from the history file.
+    default: ''
+  server-name:
+    description: Name shown on the dashboard. Defaults to the baseline path.
+    default: ''
 runs:
   using: composite
   steps:
@@ -44,8 +53,15 @@ runs:
         AFFECTED_ONLY: ${{ inputs.affected-only }}
         AIR_GITHUB_TOKEN: ${{ inputs.comment == 'true' && inputs.github-token || '' }}
         AIR_SLACK_WEBHOOK: ${{ inputs.slack-webhook }}
+        HISTORY: ${{ inputs.history }}
+        DASHBOARD: ${{ inputs.dashboard }}
+        SERVER_NAME: ${{ inputs.server-name || inputs.baseline }}
       run: |
         set -euo pipefail
+        if [ -n "$DASHBOARD" ] && [ -z "$HISTORY" ]; then
+          echo "::error title=AIR MCP check::dashboard needs a history file"
+          exit 2
+        fi
         environment="$(mktemp -d "$RUNNER_TEMP/air-mcp.XXXXXX")"
         "$PYTHON" -m venv "$environment"
         "$environment/bin/python" -m pip install --quiet --disable-pip-version-check "$ACTION_SOURCE"
@@ -56,5 +72,11 @@ runs:
         "$environment/bin/air-mcp" "${options[@]}" -- "$BASELINE" "$CURRENT" || verdict=$?
         if [ "$verdict" -le 1 ]; then
           "$environment/bin/air-mcp-notify" --key="$BASELINE" -- "$environment/report.json"
+          if [ -n "$HISTORY" ]; then
+            "$environment/bin/air-mcp-history" add --server="$SERVER_NAME" -- "$HISTORY" "$environment/report.json"
+          fi
+          if [ -n "$DASHBOARD" ]; then
+            "$environment/bin/air-mcp-history" page -- "$HISTORY" "$DASHBOARD"
+          fi
         fi
         exit "$verdict"

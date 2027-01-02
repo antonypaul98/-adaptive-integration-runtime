@@ -82,6 +82,52 @@ A message is sent each time the check fails, so a scheduled check repeats it
 until you fix the agent and save a new baseline. A delivery problem shows a
 warning and never changes the check's result.
 
+## Dashboard (optional)
+
+The dashboard is one HTML file showing the agents at risk, each server's latest
+result and its past checks. It loads nothing from the internet.
+
+```sh
+air-mcp mcp-baseline.json current.json --consumers mcp-consumers.json --report report.json
+air-mcp-history add history.jsonl report.json --server "Playwright"
+air-mcp-history page history.jsonl dashboard.html
+```
+
+In the GitHub Action, keep the history between runs and save the page:
+
+```yaml
+      - uses: actions/cache/restore@v4
+        with:
+          path: air-history.jsonl
+          key: air-history-${{ github.run_id }}
+          restore-keys: air-history-
+      - uses: antonypaul98/-adaptive-integration-runtime@main
+        with:
+          baseline: mcp-baseline.json
+          current: ${{ runner.temp }}/current.json
+          consumers: mcp-consumers.json
+          server-name: Playwright
+          history: air-history.jsonl
+          dashboard: dashboard.html
+      - uses: actions/cache/save@v4
+        if: always() && github.event_name == 'schedule'
+        with:
+          path: air-history.jsonl
+          key: air-history-${{ github.run_id }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mcp-dashboard
+          path: dashboard.html
+```
+
+Download `mcp-dashboard` from the workflow run to open it. GitHub deletes a cache
+nobody has used for seven days, so copy the history file elsewhere if you must
+keep it. Anyone who can read the repository can see these results.
+
+To check several servers, use the same history file with a different
+`server-name` for each. The newest 200 checks per server are kept.
+
 ## Say who uses what (optional)
 
 ```json
