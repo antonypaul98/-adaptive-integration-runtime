@@ -155,12 +155,56 @@ def test_description_inside_a_free_form_object():
     assert found(described('one'), described('two')) == [('REVIEW', 'ARGUMENT_DESCRIPTION_CHANGED', 'a.*.b')]
 
 
-def test_a_free_form_object_that_gains_or_loses_its_value_rule_needs_review():
-    for old, new in ((True, STRING), (STRING, True), (False, STRING), (STRING, False)):
-        assert [f[0] for f in found(tools(obj({'a': mapping(old)})), tools(obj({'a': mapping(new)})))] == ['REVIEW']
-
-
 NUMBER, WHOLE = {'type': 'number'}, {'type': 'integer'}
+FREE = {'type': 'object'}
+
+
+@pytest.mark.parametrize('old, new, sent, returned', [
+    (FREE, mapping(STRING), [('BREAKING', 'a.*')], [('SAFE', 'a.*')]),
+    (mapping(STRING), FREE, [('SAFE', 'a.*')], [('BREAKING', 'a.*')]),
+    (mapping(STRING), mapping(False), [('BREAKING', 'a')], [('REVIEW', 'a')]),
+    (mapping(False), mapping(STRING), [('SAFE', 'a')], [('REVIEW', 'a')]),
+    # No field was listed, so whatever a caller sends may now be refused.
+    (FREE, mapping(False), [('BREAKING', 'a')], [('SAFE', 'a')]),
+    (FREE, mapping(False, properties={'x': STRING}), [('BREAKING', 'a'), ('SAFE', 'a.x')], [('SAFE', 'a'), ('SAFE', 'a.x')]),
+    (mapping(mapping(True)), mapping(mapping(WHOLE)), [('BREAKING', 'a.*.*')], [('SAFE', 'a.*.*')]),
+    # Fields were listed, so only callers sending others are affected.
+    (obj({'x': STRING}), mapping(STRING, properties={'x': STRING}), [('REVIEW', 'a')], [('SAFE', 'a.*')]),
+    (obj({'x': STRING}), mapping(False, properties={'x': STRING}), [('REVIEW', 'a')], [('SAFE', 'a')]),
+    # A pattern or a list of names may still allow what the callers send.
+    (FREE, mapping(False, patternProperties={'^x': STRING}), [('REVIEW', 'a'), ('REVIEW', 'a')], None),
+    (mapping(STRING, propertyNames={'enum': ['x']}),
+     mapping(False, propertyNames={'enum': ['x']}, properties={'x': STRING}), [('REVIEW', 'a'), ('SAFE', 'a.x')], None),
+    # A list that has a rule for its items on one side only.
+    ({'type': 'array', 'items': mapping(STRING)}, {'type': 'array'}, [('SAFE', 'a[]'), ('SAFE', 'a[].*')], None),
+    ({'type': 'array'}, {'type': 'array', 'items': mapping(STRING)}, [('BREAKING', 'a[]'), ('REVIEW', 'a[]')], None),
+])
+def test_an_object_with_free_form_names(old, new, sent, returned):
+    old, new = obj({'a': old}), obj({'a': new})
+    assert [(level, where) for level, _, where in found(tools(old), tools(new))] == sent
+    if returned is not None:
+        result = found(tools(outputSchema=old), tools(outputSchema=new))
+        assert [(level, where) for level, _, where in result] == returned
+
+
+@pytest.mark.parametrize('new', [mapping(STRING), mapping(False)])
+def test_a_tool_that_described_no_arguments_gains_a_rule_for_others(new):
+    assert [level for level, _, _ in found(tools(FREE), tools(new))] == ['REVIEW']
+
+
+@pytest.mark.parametrize('pattern', ['^(.*)$', r'^[\s\S]*$', '^.*$'])  # the first two: TypeBox 0.34 and 1
+def test_a_pattern_that_allows_any_name(pattern):
+    def named(values):
+        return obj({'a': {**FREE, 'patternProperties': {pattern: values}}})
+    assert found(tools(named(STRING)), tools(obj({'a': mapping(STRING)}))) == []
+    assert [f[::2] for f in found(tools(named(STRING)), tools(named(WHOLE)))] == [('BREAKING', 'a.*')]
+
+
+def test_who_sends_a_value_with_a_name_of_their_own():
+    consumers = {'consumers': [{'name': 'bot', 'uses': {'t': ['env.PATH']}}, {'name': 'other', 'uses': {'t': ['name']}}]}
+    report = check(tools(obj({'env': FREE, 'name': STRING})), tools(obj({'env': mapping(STRING), 'name': STRING})), consumers)
+    assert [f['message'] for f in report['findings']] == ['argument "env.*" changed type from any to string']
+    assert report['affected_consumers'] == ['bot']
 
 
 @pytest.mark.parametrize('old, new, sent, returned, message', [

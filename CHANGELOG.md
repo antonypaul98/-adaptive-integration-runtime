@@ -14,6 +14,8 @@ which commit you have.
   (`$ref`). What it cannot judge with certainty is marked for review.
 - It judges lists with their own rule for each position, such as `[x, y]` coordinates,
   one position at a time.
+- It judges new and dropped rules for objects in which callers choose the names, such
+  as environment variables, including the way TypeBox writes them.
 - An argument that accepts a new type of value is safe, even when that type comes
   with its own limits.
 - A GitHub Action runs the check, and can comment on the pull request and alert Slack.
