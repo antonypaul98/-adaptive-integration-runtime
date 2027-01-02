@@ -19,6 +19,7 @@ from urllib.parse import unquote
 
 from air.change_intelligence import (
     ANNOTATIONS, ContractError, _Engine, _json, _normalize, _schema_shape)
+from air.mcp_alternatives import changed_match, describe, forms, lost_forms
 
 REPORT_VERSION = 'air-mcp-check-v1'
 MAX_INPUT_BYTES = 8_000_000
@@ -395,12 +396,16 @@ def _compare_schema(tool: str, old: dict, new: dict, direction: str) -> list[Fin
     new = {'type': 'object', **prepare_schema(new)}
     if _json(old) == _json(new):
         return []
+    return _compare_prepared(tool, old, new, direction)
+
+
+def _compare_prepared(tool: str, old: dict, new: dict, direction: str, location: str = '') -> list[Finding]:
     old, new = _set_aside(old, new)
     sending = direction == 'input'
     empty = SimpleNamespace(warnings=[])
     engine = _Engine(empty, empty)
     try:
-        engine.schema(old, new, '', None, 'request' if sending else 'response')
+        engine.schema(old, new, location, None, 'request' if sending else 'response')
     except ContractError:
         raise CheckError('a tool schema could not be compared') from None
 
@@ -413,6 +418,11 @@ def _compare_schema(tool: str, old: dict, new: dict, direction: str) -> list[Fin
             if f'{parent}/properties/{key}' in presence:
                 continue  # already reported as an added or removed field
         where, keyword = _readable(change.location)
+        if keyword == 'x-alternatives':
+            broken, complete = _compare_alternatives(tool, change, where, direction)
+            findings += [f for f in broken if f not in findings]
+            if complete:
+                continue
         level, message = _describe(change, where, keyword, sending)
         finding = Finding(level, change.change_type, tool, direction, where, message)
         if finding in findings:
@@ -428,6 +438,37 @@ def _compare_schema(tool: str, old: dict, new: dict, direction: str) -> list[Fin
         if len(gone) == len(came) == 1 and gone[0][1] == came[0][1]:
             gone[0][0].hint = f'possibly renamed to "{came[0][0].field}"'
     return findings
+
+
+def _compare_alternatives(tool: str, change, where: str, direction: str) -> tuple[list[Finding], bool]:
+    """Report alternatives that are certainly gone, and whether nothing else changed."""
+    old, new = forms(json.loads(change.old_json)), forms(json.loads(change.new_json))
+    if not old or not new:
+        return [], False
+    sending = direction == 'input'
+    parent = change.location.rpartition('/')[0]
+    # Callers send the old forms; for results, the server sends the new ones.
+    sent, accepted = (old, new) if sending else (new, old)
+
+    def breaking(form, match):
+        pair = (form, match) if sending else (match, form)
+        return [f for f in _compare_prepared(tool, *pair, direction, parent) if f.level == 'BREAKING']
+
+    findings = []
+    lost = lost_forms(sent, accepted, lambda form, match: bool(breaking(form, match)))
+    for form in lost:
+        match = changed_match(form, sent, accepted)
+        if match is not None and match['type'] == form['type']:
+            findings += breaking(form, match)
+            continue
+        subject = (f'{"argument" if sending else "result field"} "{where}"' if where
+                   else 'the input' if sending else 'the result')
+        findings.append(Finding(
+            'BREAKING', 'ALTERNATIVE_REMOVED' if sending else 'ALTERNATIVE_ADDED', tool, direction, where,
+            f'{subject} {"no longer accepts" if sending else "can now be"} {_show(describe(form))}'))
+    unchanged = {_json(f) for f in sent if f not in lost}
+    findings = [f for i, f in enumerate(findings) if f not in findings[:i]]
+    return findings, bool(lost) and unchanged == {_json(f) for f in accepted}
 
 
 def _compare_tool(name: str, old: dict, new: dict) -> list[Finding]:
