@@ -19,9 +19,10 @@ python -m pip install git+https://github.com/antonypaul98/-adaptive-integration-
 ```
 
 Then [try the example and set it up](docs/MCP_CHECK.md), or [see the example files](examples/mcp-check).
+To update, [reinstall it](docs/MCP_CHECK.md#use-it-on-your-computer); the [changelog](CHANGELOG.md) lists what changed.
 It installs no other packages. The check reads local JSON only, and never contacts an MCP server or calls a tool.
 The GitHub Action can also comment on the pull request, alert Slack and
-build a dashboard of past checks.
+build a dashboard of past checks. See [security](SECURITY.md) for what it reads and sends.
 
 ## The evidence runtime
 

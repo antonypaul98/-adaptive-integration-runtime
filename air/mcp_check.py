@@ -24,8 +24,10 @@ from air.change_intelligence import (
     ANNOTATIONS, ContractError, _Engine, _json, _normalize, _schema_shape)
 from air.mcp_alternatives import KEYWORDS, changed_match, combine, describe, forms, lost_forms, needs
 from air.mcp_references import EXTERNAL, References
+from air.mcp_version import add_version_option, installed_version
 
 REPORT_VERSION = 'air-mcp-check-v1'
+ISSUES = 'https://github.com/antonypaul98/-adaptive-integration-runtime/issues'
 MAX_INPUT_BYTES = 8_000_000
 MAX_TOOLS = 2000
 MAX_SCHEMA_NODES = 100_000
@@ -899,6 +901,7 @@ def main(argv: Iterable[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog='air-mcp', description='Find MCP tool changes that break your agents.',
         epilog='Exit codes: 0 passed, 1 blocking changes found, 2 no result (invalid input or a bug).')
+    add_version_option(parser)
     parser.add_argument('baseline', type=Path, help='saved tools/list JSON your agents were built against')
     parser.add_argument('current', type=Path, help='new tools/list JSON')
     parser.add_argument('--consumers', type=Path, help='JSON file declaring which agents use which tools')
@@ -926,7 +929,8 @@ def main(argv: Iterable[str] | None = None) -> int:
         return 2
     except Exception:  # Python would exit with 1, which means "blocking changes found"
         traceback.print_exc()
-        sys.stderr.write('air-mcp: stopped by a bug in air-mcp, so there is no result. Please report it.\n')
+        sys.stderr.write(f'air-mcp: stopped by a bug in air-mcp {installed_version()}, so there is no result. '
+                         f'Please report it at {ISSUES}\n')
         return 2
     _print(RENDERERS[args.format](report))
     return 0 if report['passed'] else 1

@@ -7,12 +7,18 @@ name = "adaptive-integration-runtime"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
 version = "0.1.0"
+description = "Find MCP server tool changes that break your agents"
 requires-python = ">=3.11"
 dependencies = []
 
 [project.optional-dependencies]
 postgres = ["psycopg[binary]>=3.2,<4"]
 test = ["adaptive-integration-runtime[postgres]", "pytest>=8,<9"]
+
+[project.urls]
+Documentation = "https://github.com/antonypaul98/-adaptive-integration-runtime/blob/main/docs/MCP_CHECK.md"
+Changelog = "https://github.com/antonypaul98/-adaptive-integration-runtime/blob/main/CHANGELOG.md"
+Issues = "https://github.com/antonypaul98/-adaptive-integration-runtime/issues"
 
 [project.scripts]
 air-mcp = "air.mcp_check:main"

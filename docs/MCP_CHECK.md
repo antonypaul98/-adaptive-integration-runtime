@@ -16,6 +16,16 @@ python -m pip install git+https://github.com/antonypaul98/-adaptive-integration-
 On Windows, activate with `air-mcp-env\Scripts\activate`. If you use pipx,
 `pipx install` with the same `git+https` address works too.
 
+To update later, add `--force-reinstall`. Without it pip keeps the copy you have,
+even with `--upgrade`, because the version number only changes with a release:
+
+```sh
+python -m pip install --force-reinstall git+https://github.com/antonypaul98/-adaptive-integration-runtime
+```
+
+With pipx, use `pipx install --force` and the same address. `air-mcp --version`
+shows the commit you have; the [changelog](../CHANGELOG.md) says what changed.
+
 Try it on the example files:
 
 ```sh
@@ -88,7 +98,8 @@ jobs:
 To name the agents affected, [say who uses what](#say-who-uses-what-optional) and
 add `consumers: mcp-consumers.json` under `with`.
 
-Replace `main` with a commit SHA to stop the checker itself from changing. The
+`main` is the newest version, and no numbered release exists yet. Replace `main`
+with a full commit SHA to stop the checker itself from changing. The
 results appear on the workflow run's summary page. The action runs on Linux and
 macOS runners.
 

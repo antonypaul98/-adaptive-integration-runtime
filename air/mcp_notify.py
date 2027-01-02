@@ -19,6 +19,7 @@ from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from air.mcp_check import CheckError, _affects_text, _printable, _summary, load_json, render_markdown
+from air.mcp_version import add_version_option
 
 SLACK_HOSTS = ('hooks.slack.com', 'hooks.slack-gov.com')
 MAX_COMMENT_FINDINGS = 50
@@ -136,7 +137,9 @@ def _pull_request(path: str | None) -> int | None:
 
 
 def main(argv: Iterable[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description='Share an air-mcp JSON report from GitHub Actions.')
+    parser = argparse.ArgumentParser(
+        prog='air-mcp-notify', description='Share an air-mcp JSON report from GitHub Actions.')
+    add_version_option(parser)
     parser.add_argument('report', type=Path)
     parser.add_argument('--key', required=True, help='identifies this check, such as the baseline path')
     args = parser.parse_args(argv)
