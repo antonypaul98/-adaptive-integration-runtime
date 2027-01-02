@@ -32,7 +32,7 @@ def test_check_runs_without_a_database_driver():
     assert 'MCP tool check FAILED: 5 breaking' in result.stdout
 
 
-@pytest.mark.parametrize('module', ['mcp_history', 'mcp_notify'])
+@pytest.mark.parametrize('module', ['mcp_history', 'mcp_notify', 'mcp_consumers'])
 def test_other_commands_start_without_a_database_driver(module):
     result = run(f'from air.{module} import main; main(["--help"])')
     assert result.returncode == 0, result.stderr

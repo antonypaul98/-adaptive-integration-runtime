@@ -170,7 +170,18 @@ To check several servers, use the same history file with a different
 
 ## Say who uses what (optional)
 
-Save this as `mcp-consumers.json`, next to the baseline:
+Start the file from your baseline, naming the agent and the tools it uses:
+
+```sh
+air-mcp-consumers mcp-baseline.json mcp-consumers.json --name support-agent --tool search_tickets
+```
+
+Repeat `--tool` for more tools, or leave it out to list them all. Run it again
+for each agent; what is already in the file stays. It lists every argument a tool
+has, because it cannot know which ones your agent sends. Delete those it does not
+send, or you will be told about changes that do not affect it.
+
+You can also write `mcp-consumers.json` yourself, next to the baseline:
 
 ```json
 {

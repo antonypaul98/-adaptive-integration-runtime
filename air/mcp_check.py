@@ -103,7 +103,9 @@ def load_json(path: Path) -> Any:
                           parse_constant=_constant)
     except CheckError as exc:
         raise CheckError(f'{path}: {exc}') from None
-    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
+    except json.JSONDecodeError as exc:
+        raise CheckError(f'{path} is not valid JSON: check around line {exc.lineno}') from None
+    except (UnicodeDecodeError, RecursionError):
         raise CheckError(f'{path} is not valid JSON') from None
 
 
