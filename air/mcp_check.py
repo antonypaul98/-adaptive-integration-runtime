@@ -11,6 +11,7 @@ import codecs
 from collections import Counter, deque
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
+from fractions import Fraction
 import json
 from math import ceil, floor, isfinite
 from pathlib import Path
@@ -22,7 +23,7 @@ from typing import Any, Iterable
 
 from air.change_intelligence import (
     ANNOTATIONS, ContractError, _Engine, _json, _normalize, _schema_shape)
-from air.mcp_alternatives import KEYWORDS, changed_match, combine, describe, forms, lost_forms, needs
+from air.mcp_alternatives import KEYWORDS, TYPED, changed_match, combine, describe, forms, lost_forms, needs
 from air.mcp_references import EXTERNAL, References
 from air.mcp_version import add_version_option, installed_version
 
@@ -220,12 +221,38 @@ def _is_number(value: Any) -> bool:
 LIMITS = (('minimum', 'exclusiveMinimum', 1), ('maximum', 'exclusiveMaximum', -1))
 
 
+def _whole(kinds: Any) -> bool:
+    """Whether the only numbers of these types are whole numbers."""
+    return kinds == 'integer' or isinstance(kinds, list) and 'integer' in kinds and all(
+        k in ('integer', 'null') for k in kinds)
+
+
+def _step(value: Any) -> Fraction | None:
+    """A "multipleOf" value exactly as written: 0.1 is one tenth, not the nearest binary number."""
+    return Fraction(repr(value)) if _is_number(value) and value > 0 else None
+
+
+def _one_step(schema: dict) -> dict:
+    """Use one spelling for "multipleOf", and drop it where it restricts nothing."""
+    step, kinds = _step(schema.get('multipleOf')), schema.get('type')
+    if step is None:
+        return schema
+    schema = dict(schema)
+    if step == 1 and kinds in ('number', ['number', 'null'], ['null', 'number']):
+        schema['type'] = kinds = 'integer' if kinds == 'number' else ['integer', 'null']
+    if _whole(kinds):  # the whole multiples of 3/2 are the multiples of 3
+        step = Fraction(step.numerator)
+    if step == 1 and _whole(kinds):
+        del schema['multipleOf']
+    elif step.denominator == 1:
+        schema['multipleOf'] = step.numerator
+    return schema
+
+
 def _one_limit_per_end(schema: dict) -> dict:
     """Keep the stricter of an inclusive and an exclusive limit, as an inclusive one for whole numbers."""
     schema = dict(schema)
-    kinds = schema.get('type')
-    whole = kinds == 'integer' or isinstance(kinds, list) and 'integer' in kinds and all(
-        k in ('integer', 'null') for k in kinds)
+    whole = _whole(schema.get('type'))
     for inclusive, exclusive, sign in LIMITS:
         if isinstance(schema.get(exclusive), bool):  # JSON Schema draft 4
             if schema.pop(exclusive) and inclusive in schema:
@@ -243,9 +270,18 @@ def _one_limit_per_end(schema: dict) -> dict:
     return schema
 
 
+def _rules_except(kinds: list | None) -> frozenset[str]:
+    """Keywords that do nothing for values of these types. "format" is also used on numbers, such as int64."""
+    if kinds is None or not all(isinstance(k, str) for k in kinds):
+        return frozenset()
+    return TYPED.difference({'format'}, *(KEYWORDS.get(k, ()) for k in kinds))
+
+
 def _without_no_ops(schema: dict) -> dict:
     """Drop keywords whose value restricts nothing, and use one spelling for fixed-length lists."""
-    schema = dict(schema)
+    kinds = schema.get('type')
+    idle = _rules_except(kinds if isinstance(kinds, list) else None if kinds is None else [kinds])
+    schema = {k: v for k, v in schema.items() if k not in idle}
     if isinstance(schema.get('items'), list):  # JSON Schema draft 7 and earlier
         schema['prefixItems'] = schema.pop('items')
         if 'additionalItems' in schema:
@@ -254,6 +290,8 @@ def _without_no_ops(schema: dict) -> dict:
     if (isinstance(positions, list) and isinstance(longest, (int, float))
             and longest <= len(positions)):
         schema.pop('items', None)  # no room for further items, so their rule never applies
+    if _is_number(longest) and longest <= 1:
+        schema.pop('uniqueItems', None)  # no room for a duplicate
     for key in ('minLength', 'minItems', 'minProperties', 'uniqueItems'):
         if schema.get(key) in (0, False):
             del schema[key]
@@ -266,7 +304,7 @@ def _without_no_ops(schema: dict) -> dict:
 
 def _simplify(schema: dict) -> dict:
     """Rewrite equivalent JSON Schema spellings into the forms the engine compares."""
-    schema = _one_limit_per_end(_fixed_values(_without_no_ops(schema)))
+    schema = _one_limit_per_end(_one_step(_fixed_values(_without_no_ops(schema))))
     for key in ('anyOf', 'oneOf', 'allOf'):
         options = schema.get(key)
         if not isinstance(options, list) or not all(isinstance(o, dict) for o in options):
@@ -552,6 +590,62 @@ def _compare_limits(tool: str, changes: list, direction: str) -> tuple[list[Find
     return findings, covered
 
 
+def _compare_rules(tool: str, changes: list, direction: str) -> tuple[list[Finding], set[str]]:
+    """Judge "multipleOf" and "uniqueItems". Also returns the locations covered."""
+    at = {c.location: c for c in changes}
+    sending = direction == 'input'
+
+    def sides(location):
+        change = at.get(location)
+        return [json.loads(v) for v in (change.old_json, change.new_json)] if change else [None, None]
+
+    findings, covered = [], set()
+    for change in changes:
+        where, keyword = _readable(change.location)
+        parent = change.location.rpartition('/')[0]
+        if (change.change_type != 'UNSUPPORTED_FIELD_CHANGED' or keyword not in ('multipleOf', 'uniqueItems')
+                or f'{parent}/enum' in at):  # fixed values may already follow the rule
+            continue
+        subject, values = _subject(where, sending), sides(change.location)
+        if keyword == 'uniqueItems':
+            if not all(v in (None, True) for v in values):
+                continue
+            covered.add(change.location)
+            if any(_is_number(v) and v <= 1 for v in sides(f'{parent}/maxItems')):
+                continue  # one side has no room for a duplicate, which the change of maxItems says
+            narrower = values[1] is True
+            message = f'{subject} ' + (('no longer accepts' if narrower else 'now accepts') if sending else
+                                       ('no longer has' if narrower else 'may now have')) + ' duplicates'
+        else:
+            # Without the rule, a whole number is still a multiple of 1.
+            steps = [_step(v) if v is not None else Fraction(1) if _whole(kinds) else None
+                     for v, kinds in zip(values, sides(f'{parent}/type'))]
+            if any(v is not None and step is None for v, step in zip(values, steps)):
+                continue
+            covered.add(change.location)
+            before, after = steps
+            narrower = after is not None and (before is None or (before / after).denominator != 1)
+            wider = before is not None and (after is None or (after / before).denominator != 1)
+            # From 4 to 6 is both: each side has values that the other does not.
+            narrower = narrower if sending else not wider
+            message = (f'multipleOf of {subject} changed from '
+                       + ' to '.join('unset' if v is None else _show(v) for v in values))
+        findings.append(Finding('BREAKING' if narrower == sending else 'SAFE', 'SCHEMA_RULE_CHANGED',
+                                tool, direction, where, message))
+    return findings, covered
+
+
+def _idle_rules(changes: list) -> set[str]:
+    """Locations of rules for a type of value that only one side has.
+
+    Text becoming "text or a list of at least 1" breaks nobody: no one sent a list.
+    Where such a rule does matter, the change of type is already reported.
+    """
+    return {c.location.removesuffix('type') + keyword for c in changes
+                 if c.change_type in ('TYPE_CHANGED', 'NULLABILITY_CHANGED') and c.location.endswith('/type')
+                 for keyword in _rules_except(json.loads(c.old_json)) | _rules_except(json.loads(c.new_json))}
+
+
 def _compare_schema(tool: str, old: dict, new: dict, direction: str) -> list[Finding]:
     part = f'{direction}Schema'
     old, new = _prepare('baseline', tool, old, part), _prepare('current', tool, new, part)
@@ -574,18 +668,16 @@ def _compare_prepared(tool: str, old: dict, new: dict, direction: str, location:
     except ContractError:
         raise CheckError(f'tool "{tool}": the {direction}Schema could not be compared') from None
 
-    presence = {c.location for c in engine.changes
-                if c.change_type in ('PROPERTY_ADDED', 'PROPERTY_REMOVED')}
-    # Once something stops or starts being a list, its items are not a second change.
-    relisted = tuple(c.location.removesuffix('/type') + '/items' for c in engine.changes
-                     if c.change_type == 'TYPE_CHANGED'
-                     and ('array' in (json.loads(c.old_json) or ['array']))
-                     != ('array' in (json.loads(c.new_json) or ['array'])))
-    findings, covered = _compare_limits(
-        tool, [c for c in engine.changes if not c.location.startswith(relisted)], direction)
+    idle = _idle_rules(engine.changes)
+    changes = [c for c in engine.changes if not any(
+        c.location == rule or c.location.startswith(rule + '/') for rule in idle)] if idle else engine.changes
+    presence = {c.location for c in changes if c.change_type in ('PROPERTY_ADDED', 'PROPERTY_REMOVED')}
+    findings, covered = _compare_limits(tool, changes, direction)
+    judged, rules = _compare_rules(tool, changes, direction)
+    findings, covered = findings + judged, covered | rules
     moved = {}
-    for change in engine.changes:
-        if change.location.startswith(relisted) or change.location in covered:
+    for change in changes:
+        if change.location in covered:
             continue
         if change.change_type == 'ADDITIONAL_PROPERTIES_SCHEMA_CHANGED':
             values = json.loads(change.old_json), json.loads(change.new_json)

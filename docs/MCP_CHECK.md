@@ -223,6 +223,9 @@ You can also write `mcp-consumers.json` yourself, next to the baseline:
 "Breaking" is judged against callers relying on the saved baseline. An agent that
 re-reads the tool list before every call may adapt to some of these changes.
 
+A rule counts only for values that were possible before: when text becomes "text
+or a number of at least 1", nobody was sending a number, so that is SAFE.
+
 When an argument accepts several forms, a dropped form is BREAKING only if some
 value is certainly refused. Anything less clear stays REVIEW. The same goes for
 the input as a whole, such as "needs an ID or an email". Such a change counts for
@@ -232,8 +235,7 @@ A result can be any kind of value, as MCP allows since version 2026-07-28. If a
 server stops saying what kind of value a result is, that is BREAKING.
 
 Some certain breaks still show as REVIEW: a new rule for values that had none in
-an object with free-form names, rules by position in a list, "no duplicates" and
-"multiple of".
+an object with free-form names, and rules by position in a list.
 
 Different spellings of the same rule are not reported, so upgrading the library
 that writes a server's schemas causes fewer false alarms. Zod 4 also adds the
