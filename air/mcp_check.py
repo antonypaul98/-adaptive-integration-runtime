@@ -223,8 +223,7 @@ LIMITS = (('minimum', 'exclusiveMinimum', 1), ('maximum', 'exclusiveMaximum', -1
 
 def _whole(kinds: Any) -> bool:
     """Whether the only numbers of these types are whole numbers."""
-    return kinds == 'integer' or isinstance(kinds, list) and 'integer' in kinds and all(
-        k in ('integer', 'null') for k in kinds)
+    return kinds == 'integer' or isinstance(kinds, list) and 'integer' in kinds and 'number' not in kinds
 
 
 def _step(value: Any) -> Fraction | None:
@@ -238,8 +237,11 @@ def _one_step(schema: dict) -> dict:
     if step is None:
         return schema
     schema = dict(schema)
-    if step == 1 and kinds in ('number', ['number', 'null'], ['null', 'number']):
-        schema['type'] = kinds = 'integer' if kinds == 'number' else ['integer', 'null']
+    if step.denominator == 1:  # a multiple of a whole number is a whole number
+        if kinds == 'number':
+            schema['type'] = kinds = 'integer'
+        elif isinstance(kinds, list) and 'number' in kinds:
+            schema['type'] = kinds = ['integer', *(k for k in kinds if k not in ('integer', 'number'))]
     if _whole(kinds):  # the whole multiples of 3/2 are the multiples of 3
         step = Fraction(step.numerator)
     if step == 1 and _whole(kinds):

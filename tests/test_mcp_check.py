@@ -230,6 +230,8 @@ def test_duplicates_and_multiples(old, new, sent, returned):
     (WHOLE, {**WHOLE, 'multipleOf': 1}),
     (WHOLE, {**WHOLE, 'multipleOf': 0.5}),
     (WHOLE, {**NUMBER, 'multipleOf': 1}),
+    ({**WHOLE, 'multipleOf': 5}, {**NUMBER, 'multipleOf': 5}),
+    ({'type': ['integer', 'string']}, {'type': ['string', 'integer'], 'multipleOf': 0.5}),
     ({**WHOLE, 'multipleOf': 3}, {**WHOLE, 'multipleOf': 1.5}),
     ({**LIST, 'maxItems': 1}, {**LIST, 'maxItems': 1, 'uniqueItems': True}),
     (STRING, {**STRING, 'minItems': 1, 'multipleOf': 2}),
@@ -241,6 +243,8 @@ def test_rules_that_restrict_nothing_are_not_changes(old, new):
 @pytest.mark.parametrize('old, new', [
     ({**LIST, 'maxItems': 1}, {**LIST, 'uniqueItems': True}),  # no caller could send a duplicate
     (WHOLE, {**NUMBER, 'multipleOf': 0.5}),
+    ({**NUMBER, 'multipleOf': 10}, {**NUMBER, 'multipleOf': 1}),
+    ({**NUMBER, 'multipleOf': 5}, WHOLE),
     # A rule for a type that nobody could send before.
     (STRING, {'type': ['string', 'array'], 'minItems': 1, 'uniqueItems': True}),
     (STRING, {'type': ['string', 'integer'], 'minimum': 1, 'multipleOf': 5}),
