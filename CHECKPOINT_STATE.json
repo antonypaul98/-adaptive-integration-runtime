@@ -1,18 +1,18 @@
 {
   "repository": "antonypaul98/-adaptive-integration-runtime",
   "current_checkpoint": "AIR-25 dependency visualization and impact reports",
-  "active_branch": "feature/mcp-notifications",
-  "main_sha_at_start": "87ace251770b4ec451eeb0a6338b8d6fd012c00e",
-  "current_branch_sha": "87ace251770b4ec451eeb0a6338b8d6fd012c00e",
+  "active_branch": "feature/apache-license",
+  "main_sha_at_start": "37c6f4343ad81975d1f1ebd6aa3419e3f1b5de53",
+  "current_branch_sha": "37c6f4343ad81975d1f1ebd6aa3419e3f1b5de53",
   "sha_semantics": "observed_* and current_branch_sha are immutable pre-edit observations, not the SHA of the containing commit. Resolve current_repository_sha at runtime with the command; preflight prints it. CI receipts apply only to their recorded SHA.",
-  "branch_remote_status": "PRs #83 and #84 merged. Pull request comments and Slack alerts are in PR #85.",
+  "branch_remote_status": "PRs #83, #84 and #85 merged. feature/apache-license adds the license.",
   "local_test_status": "Python 3.12: 604 passed, 354 PostgreSQL cases skipped (no local database).",
   "pr_number": 85,
-  "ci_status": "PR #85 first head passed, including a live pull request comment; see the PR for the final head.",
-  "merge_status": "PR #85 merges when its final head is green",
+  "ci_status": "PR #85 and merged main passed; license change CI is on its own PR.",
+  "merge_status": "PR #85 merged and main verified",
   "external_acceptance_required": false,
   "known_blocker": null,
-  "next_action": "MCP tool check: release tag, then a hosted history and dashboard. AIR-25 remains the next roadmap checkpoint.",
+  "next_action": "Owner renames the repository to air-mcp in GitHub settings; then update repository here, AGENTS.md and docs/MCP_CHECK.md.",
   "feature_checkpoint_advanced": false,
   "roadmap_expansion": {
     "authorized_at": "2026-10-12",
@@ -1074,5 +1074,9 @@
       "source_pr": 85,
       "scope": "Optional, off by default. Sends the report to the GitHub API and a Slack webhook only. Slack delivery not yet tested against a real workspace."
     }
+  },
+  "license": {
+    "spdx": "Apache-2.0",
+    "approval": "Repository owner's approval relayed by the user on 2027-01-01."
   }
 }
