@@ -1,0 +1,25 @@
+name: MCP tools
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: '17 6 * * *'
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Save the server's current tools
+        run: |
+          cd "$(mktemp -d)"
+          npm install --no-save @modelcontextprotocol/inspector@2.21.0 @playwright/mcp@latest
+          npx mcp-inspector --cli npx playwright-mcp --method tools/list > "$RUNNER_TEMP/current.json"
+      - uses: antonypaul98/-adaptive-integration-runtime@main
+        with:
+          baseline: mcp-baseline.json
+          current: ${{ runner.temp }}/current.json
