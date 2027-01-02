@@ -288,7 +288,19 @@ def _without_no_ops(schema: dict) -> dict:
         schema['prefixItems'] = schema.pop('items')
         if 'additionalItems' in schema:
             schema['items'] = schema.pop('additionalItems')
-    positions, longest = schema.get('prefixItems'), schema.get('maxItems')
+    if schema.get('items') is True:
+        del schema['items']
+    positions = schema.get('prefixItems', [])
+    if isinstance(positions, list):
+        rules = [*positions, schema.get('items')]
+        refused = next((i for i, rule in enumerate(rules) if rule is False), None)
+        if refused is not None:  # "nothing is allowed here" is a limit on the length
+            limit = schema.get('maxItems')
+            schema['maxItems'] = min(limit, refused) if _is_number(limit) else refused
+            positions = positions[:refused]
+            if 'prefixItems' in schema:
+                schema['prefixItems'] = positions
+    longest = schema.get('maxItems')
     if (isinstance(positions, list) and isinstance(longest, (int, float))
             and longest <= len(positions)):
         schema.pop('items', None)  # no room for further items, so their rule never applies
@@ -408,6 +420,12 @@ def _descriptions(schema: Any, where: str = '', depth: int = 0) -> dict[str, str
             if isinstance(item.get('description'), str):
                 result[here] = item['description']
             result.update(_descriptions(item, here, depth + 1))
+    positions = schema['items'] if isinstance(schema.get('items'), list) else schema.get('prefixItems')
+    for index, item in enumerate(positions if isinstance(positions, list) else ()):
+        here = f'{where}[{index}]'
+        if isinstance(item, dict) and isinstance(item.get('description'), str):
+            result[here] = item['description']
+        result.update(_descriptions(item, here, depth + 1))
     if isinstance(schema.get('items'), dict):
         result.update(_descriptions(schema['items'], where + '[]', depth + 1))
     if isinstance(schema.get('additionalProperties'), dict):
@@ -446,6 +464,16 @@ def _split_alternatives(old: dict, new: dict) -> tuple[dict, dict]:
     return beside(old, new), beside(new, old)
 
 
+def _by_position(old: dict, new: dict) -> bool:
+    """Whether both sides can be lists, and one has rules by position, as in [x, y], or must be empty."""
+    def lists(schema):
+        kinds = schema.get('type', 'array')
+        return 'array' in (kinds if isinstance(kinds, list) else [kinds])
+    rules = [s['prefixItems'] for s in (old, new) if 'prefixItems' in s]
+    return bool(rules or 0 in (old.get('maxItems'), new.get('maxItems'))) and lists(old) and lists(new) and all(
+        isinstance(r, list) and all(isinstance(rule, (dict, bool)) for rule in r) for r in rules)
+
+
 def _set_aside(old: Any, new: Any) -> tuple[Any, Any]:
     """Replace schemas the engine cannot judge with a marker that asks for review.
 
@@ -469,7 +497,11 @@ def _set_aside(old: Any, new: Any) -> tuple[Any, Any]:
         for key in old['properties'].keys() & new['properties'].keys():
             old['properties'][key], new['properties'][key] = _set_aside(
                 old['properties'][key], new['properties'][key])
-    if 'items' in old and 'items' in new:
+    if _by_position(old, new):
+        old, new = ({**{k: v for k, v in s.items() if k not in ('prefixItems', 'items')},
+                     'x-positions': {k: s[k] for k in ('prefixItems', 'items', 'maxItems') if k in s}}
+                    for s in (old, new))
+    elif 'items' in old and 'items' in new:
         old['items'], new['items'] = _set_aside(old['items'], new['items'])
     return old, new
 
@@ -485,6 +517,8 @@ def _readable(location: str) -> tuple[str, str]:
         if token in ('properties', 'required') and index + 1 < len(tokens):
             path = f'{path}.{tokens[index + 1]}' if path else tokens[index + 1]
             index += 2
+        elif token == 'prefixItems' and index + 1 < len(tokens):
+            path, index = f'{path}[{tokens[index + 1]}]', index + 2
         elif token == 'items':
             path, index = path + '[]', index + 1
         elif token == 'additionalProperties' and index + 1 < len(tokens):
@@ -687,6 +721,9 @@ def _compare_prepared(tool: str, old: dict, new: dict, direction: str, location:
                 findings += [f for f in _compare_prepared(tool, *values, direction, change.location)
                              if f not in findings]
                 continue
+        if change.location.endswith('/x-positions') and change.change_type == 'UNSUPPORTED_FIELD_CHANGED':
+            findings += [f for f in _compare_positions(tool, change, direction) if f not in findings]
+            continue
         if change.change_type.startswith('REQUIRED_PROPERTY_'):
             parent, _, key = change.location.rpartition('/required/')
             if f'{parent}/properties/{key}' in presence:
@@ -711,6 +748,26 @@ def _compare_prepared(tool: str, old: dict, new: dict, direction: str, location:
         gone, came = group.get('PROPERTY_REMOVED', []), group.get('PROPERTY_ADDED', [])
         if len(gone) == len(came) == 1 and gone[0][1] == came[0][1]:
             gone[0][0].hint = f'possibly renamed to "{came[0][0].field}"'
+    return findings
+
+
+def _compare_positions(tool: str, change, direction: str) -> list[Finding]:
+    """Judge lists with a rule for each position, such as coordinates, one position at a time."""
+    sides = [json.loads(change.old_json), json.loads(change.new_json)]
+    parent = change.location.rpartition('/')[0]
+    shortest = min(side.get('maxItems', float('inf')) for side in sides)
+    count = max(len(side.get('prefixItems', ())) for side in sides)
+    findings = []
+    for index in range(count + 1):  # the last round is for every item after those with their own rule
+        if index >= shortest:
+            break  # only one side can be this long, which the change of maxItems says
+        rules = []
+        for side in sides:
+            own = side.get('prefixItems', ())
+            rule = own[index] if index < len(own) else side.get('items', True)
+            rules.append({} if rule is True else rule)
+        place = f'/prefixItems/{index}' if index < count else '/items'
+        findings += _compare_prepared(tool, *rules, direction, parent + place)
     return findings
 
 
@@ -857,7 +914,7 @@ def _touches(finding: Finding, arguments: Any) -> bool:
 
 def _related(a: str, b: str) -> bool:
     def parts(path):
-        return [p for p in re.split(r'\.|\[\]', path) if p]
+        return [p for p in re.split(r'\.|\[\d*\]', path) if p]
     a, b = parts(a), parts(b)
     shared = min(len(a), len(b))
     return all(x == y or '*' in (x, y) for x, y in zip(a[:shared], b[:shared]))

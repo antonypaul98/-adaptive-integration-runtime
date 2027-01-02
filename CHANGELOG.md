@@ -12,6 +12,8 @@ which commit you have.
 - It judges arguments and results, including nested objects, lists, values with
   free-form names, limits, "no duplicates", "multiple of", alternatives (`anyOf`, `oneOf`) and shared definitions
   (`$ref`). What it cannot judge with certainty is marked for review.
+- It judges lists with their own rule for each position, such as `[x, y]` coordinates,
+  one position at a time.
 - An argument that accepts a new type of value is safe, even when that type comes
   with its own limits.
 - A GitHub Action runs the check, and can comment on the pull request and alert Slack.

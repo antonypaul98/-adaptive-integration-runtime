@@ -75,6 +75,12 @@ def test_output_changes_use_the_opposite_direction(old, new, expected):
     # Zod 3 and Zod 4 spellings of one fixed-length list, then the current JSON Schema one.
     (obj({'a': PAIR}), obj({'a': {**PAIR, 'additionalItems': False}})),
     (obj({'a': PAIR}), obj({'a': {'type': 'array', 'prefixItems': PAIR['items'], 'minItems': 2, 'maxItems': 2}})),
+    # No items after the listed ones is a limit on the length; a repeated rule adds nothing.
+    (obj({'a': {**PAIR, 'maxItems': 2}}), obj({'a': {'type': 'array', 'prefixItems': PAIR['items'], 'minItems': 2, 'items': False}})),
+    (obj({'a': {'type': 'array', 'items': STRING, 'maxItems': 2}}),
+     obj({'a': {'type': 'array', 'prefixItems': [STRING, STRING], 'maxItems': 2}})),
+    (obj({'a': {'type': 'array', 'prefixItems': [STRING], 'items': True}}), obj({'a': {'type': 'array', 'prefixItems': [STRING]}})),
+    (obj({'a': {'type': 'array', 'maxItems': 0}}), obj({'a': {'type': 'array', 'items': False}})),
     (obj({'a': {'type': 'object', 'additionalProperties': STRING}}),
      obj({'a': {'type': 'object', 'additionalProperties': STRING, 'propertyNames': STRING}})),
     (obj({'a': {'type': 'object', 'additionalProperties': {}}}), obj({'a': {'type': 'object'}})),
@@ -105,8 +111,8 @@ def test_equivalent_schemas_are_not_changes(old, new):
     ({'enum': ['x', None]}, {'enum': ['x'], **STRING}, 'BREAKING'),
     (STRING, {**STRING, 'minLength': 1}, 'BREAKING'),
     ({'type': 'array'}, {'type': 'array', 'uniqueItems': True}, 'BREAKING'),
-    (PAIR, {**PAIR, 'items': [STRING, STRING]}, 'REVIEW'),
-    ({**PAIR, 'maxItems': 3}, {**PAIR, 'maxItems': 3, 'additionalItems': False}, 'REVIEW'),
+    (PAIR, {**PAIR, 'items': [STRING, STRING]}, 'BREAKING'),
+    ({**PAIR, 'maxItems': 3}, {**PAIR, 'maxItems': 3, 'additionalItems': False}, 'BREAKING'),
     (PAIR, {**PAIR, 'minItems': 3, 'maxItems': 3}, 'BREAKING'),
     ({'type': 'object'}, {'type': 'object', 'propertyNames': {'pattern': 'x'}}, 'REVIEW'),
 ])
@@ -253,6 +259,51 @@ def test_rules_that_restrict_nothing_are_not_changes(old, new):
 ])
 def test_accepting_more_is_safe_whatever_rules_come_with_it(old, new):
     assert {level for level, _, _ in found(tools(obj({'a': old})), tools(obj({'a': new})))} == {'SAFE'}
+
+
+def row(*rules, **extra):
+    return {'type': 'array', 'prefixItems': list(rules), **extra}
+
+
+@pytest.mark.parametrize('old, new, sent, returned', [
+    (row(NUMBER, NUMBER), row(NUMBER, WHOLE), [('BREAKING', 'a[1]')], [('SAFE', 'a[1]')]),
+    (row(NUMBER, NUMBER), row(NUMBER, STRING), [('BREAKING', 'a[1]')], [('BREAKING', 'a[1]')]),
+    (row(obj({'x': STRING})), row(obj({'x': STRING}, ['x'])), [('BREAKING', 'a[0].x')], [('SAFE', 'a[0].x')]),
+    # One rule for every item becomes a rule for each position, and the reverse.
+    ({**LIST, 'items': STRING}, row(STRING, WHOLE, items=STRING), [('BREAKING', 'a[1]')], [('BREAKING', 'a[1]')]),
+    (row(WHOLE, WHOLE), {**LIST, 'items': WHOLE}, [('BREAKING', 'a[]')], [('SAFE', 'a[]')]),
+    # A third position: nobody could send it before, and the longer limit says the rest.
+    (row(NUMBER, NUMBER, maxItems=2), row(NUMBER, NUMBER, STRING, maxItems=3), [('SAFE', 'a')], [('BREAKING', 'a')]),
+    (row(NUMBER, NUMBER), row(NUMBER, NUMBER, items=False), [('BREAKING', 'a')], [('SAFE', 'a')]),
+    (row(row(NUMBER)), row(row(STRING)), [('BREAKING', 'a[0][0]')], [('BREAKING', 'a[0][0]')]),
+    (row({**STRING, 'pattern': 'x'}), row({**STRING, 'pattern': 'y'}), [('REVIEW', 'a[0]')], [('REVIEW', 'a[0]')]),
+    ({**LIST, 'items': False}, {**LIST, 'items': WHOLE}, [('SAFE', 'a')], [('BREAKING', 'a')]),
+    (STRING, {**row(NUMBER), 'type': ['array', 'string']}, [('SAFE', 'a')], [('BREAKING', 'a')]),
+    ({'anyOf': [row(NUMBER), STRING]}, {'anyOf': [row(WHOLE), STRING]}, [('BREAKING', 'a[0]'), ('REVIEW', 'a')], None),
+])
+def test_rules_by_position_in_a_list(old, new, sent, returned):
+    old, new = obj({'a': old}), obj({'a': new})
+    assert [(level, where) for level, _, where in found(tools(old), tools(new))] == sent
+    if returned is not None:
+        result = found(tools(outputSchema=old), tools(outputSchema=new))
+        assert [(level, where) for level, _, where in result] == returned
+
+
+def test_who_sends_a_list_with_a_changed_position():
+    consumers = {'consumers': [{'name': 'bot', 'uses': {'t': ['points.x']}}, {'name': 'other', 'uses': {'t': ['name']}}]}
+    def points(kind):
+        return tools(obj({'points': row(obj({'x': {'type': kind}})), 'name': STRING}))
+    report = check(points('number'), points('string'), consumers)
+    assert [f['message'] for f in report['findings']] == [
+        'argument "points[0].x" changed type from number to string']
+    assert report['affected_consumers'] == ['bot']
+
+
+@pytest.mark.parametrize('key', ['items', 'prefixItems'])
+def test_description_of_a_position_in_a_list(key):
+    def described(text):
+        return tools(obj({'a': {**LIST, key: [STRING, {**STRING, 'description': text}]}}))
+    assert found(described('one'), described('two')) == [('REVIEW', 'ARGUMENT_DESCRIPTION_CHANGED', 'a[1]')]
 
 
 def test_a_changed_type_is_reported_once():
