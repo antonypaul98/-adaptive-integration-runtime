@@ -17,11 +17,11 @@ import re
 import sys
 from types import SimpleNamespace
 from typing import Any, Iterable
-from urllib.parse import unquote
 
 from air.change_intelligence import (
     ANNOTATIONS, ContractError, _Engine, _json, _normalize, _schema_shape)
 from air.mcp_alternatives import changed_match, describe, forms, lost_forms
+from air.mcp_references import EXTERNAL, References
 
 REPORT_VERSION = 'air-mcp-check-v1'
 MAX_INPUT_BYTES = 8_000_000
@@ -147,21 +147,6 @@ def parse_tools(value: Any) -> dict[str, dict[str, Any]]:
 
 # --- Schema preparation --------------------------------------------------------
 
-def _resolve(root: dict, ref: str) -> Any:
-    target: Any = root
-    try:
-        if ref == '#':
-            return root
-        if not ref.startswith('#/'):
-            raise KeyError
-        for token in ref[2:].split('/'):
-            token = unquote(token).replace('~1', '/').replace('~0', '~')
-            target = target[int(token)] if isinstance(target, list) else target[token]
-    except (KeyError, IndexError, TypeError, ValueError):
-        raise CheckError(f'$ref "{_show(ref)}" cannot be resolved inside that schema') from None
-    return target
-
-
 def _nullable(schema: dict) -> dict:
     kinds = schema['type'] if isinstance(schema['type'], list) else [schema['type']]
     result = {**schema, 'type': [*kinds, *([] if 'null' in kinds else ['null'])]}
@@ -250,43 +235,52 @@ def _simplify(schema: dict) -> dict:
 def prepare_schema(root: dict) -> dict:
     """Inline local references and drop text that does not affect compatibility."""
     budget = [MAX_SCHEMA_NODES]
+    references = References(root)
 
-    def walk(value, stack, depth, mapping=False):
+    def walk(value, stack, depth, base, mapping=False):
         budget[0] -= 1
         if budget[0] < 0 or depth > MAX_DEPTH:
             raise CheckError('the schema is too large or too deeply nested')
         if isinstance(value, list):
-            return [walk(item, stack, depth + 1) for item in value]
+            return [walk(item, stack, depth + 1, base) for item in value]
         if not isinstance(value, dict):
             return value
         if mapping:  # keys are argument names, not schema keywords
-            return {k: walk(v, stack, depth + 1) for k, v in value.items()}
+            return {k: walk(v, stack, depth + 1, base) for k, v in value.items()}
+        base = references.base(value, base)
         ref = value.get('$ref')
         if isinstance(ref, str):
             siblings = {k: v for k, v in value.items() if k != '$ref' and k not in ANNOTATIONS}
-            if ref in stack:
-                return {'x-recursive-reference': ref}
-            target = walk(_resolve(root, ref), stack + (ref,), depth + 1)
+            try:
+                found = references.resolve(ref, base)
+            except LookupError:
+                raise CheckError(f'$ref "{_show(ref)}" cannot be resolved inside that schema') from None
+            if isinstance(found, str):
+                target = {EXTERNAL: found}
+            elif found.path in stack:
+                return {'x-recursive-reference': found.path}
+            else:
+                target = walk(found.schema, stack + (found.path,), depth + 1, found.base)
             if not siblings or not isinstance(target, dict):
                 return target
-            siblings = {k: v for k, v in walk(siblings, stack, depth + 1).items()
+            siblings = {k: v for k, v in walk(siblings, stack, depth + 1, base).items()
                         if k not in target or _json(v) != _json(target[k])}
             if siblings.keys() & target.keys():
                 return {'allOf': [target, siblings]}
             return {**target, **siblings}
         result = {}
         for key, item in value.items():
-            if key in ANNOTATIONS or key in ('$schema', '$defs', 'definitions', '$id', '$comment'):
+            if key in ANNOTATIONS or key in ('$schema', '$defs', 'definitions', '$id', '$anchor', '$comment'):
                 continue
             if key in ('enum', 'const', 'default'):
                 result[key] = item
             else:
-                result[key] = walk(item, stack, depth + 1,
+                result[key] = walk(item, stack, depth + 1, base,
                                    mapping=key in ('properties', 'patternProperties',
                                                    'dependentSchemas'))
         return _simplify(result)
 
-    prepared = _normalize(walk(root, (), 0))
+    prepared = _normalize(walk(root, (), 0, ''))
     try:
         _schema_shape(prepared, '3.1.0')
     except (ContractError, RecursionError):
@@ -297,6 +291,11 @@ def prepare_schema(root: dict) -> dict:
 def _prepare(listing: str, tool: str, definition: dict, part: str = 'inputSchema') -> dict:
     with _in(f'{listing}: tool "{tool}": {part}'):
         return prepare_schema(definition[part])
+
+
+def _uses_external(tool: dict) -> bool:
+    schemas = [tool[part] for part in ('inputSchema', 'outputSchema') if part in tool]
+    return any('"$ref"' in _json(s) and f'"{EXTERNAL}"' in _json(prepare_schema(s)) for s in schemas)
 
 
 def _descriptions(schema: Any, where: str = '', depth: int = 0) -> dict[str, str]:
@@ -316,7 +315,7 @@ def _descriptions(schema: Any, where: str = '', depth: int = 0) -> dict[str, str
     return result
 
 
-COMPOSITION = ('anyOf', 'oneOf', 'allOf', 'not', 'if', 'then', 'else', 'x-recursive-reference')
+COMPOSITION = ('anyOf', 'oneOf', 'allOf', 'not', 'if', 'then', 'else', 'x-recursive-reference', EXTERNAL)
 
 
 def _set_aside(old: Any, new: Any) -> tuple[Any, Any]:
@@ -331,7 +330,7 @@ def _set_aside(old: Any, new: Any) -> tuple[Any, Any]:
         return {k: schema[k] for k in COMPOSITION if k in schema}
     a, b = alternatives(old), alternatives(new)
     if _json(a) != _json(b) and any(
-            side and not schema.keys() & {'type', 'properties'} for side, schema in ((a, old), (b, new))):
+            side and (EXTERNAL in side or not schema.keys() & {'type', 'properties'}) for side, schema in ((a, old), (b, new))):
         return {'x-alternatives': old}, {'x-alternatives': new}
     old, new = dict(old), dict(new)
     if isinstance(old.get('properties'), dict) and isinstance(new.get('properties'), dict):
@@ -646,6 +645,11 @@ def check(previous: Any, current: Any, consumers: Any = None, *,
     if vague:
         notes.append(f'the baseline does not describe the arguments of {len(vague)} changed tool(s), so '
                      'their "new required" results may be old arguments: ' + ', '.join(vague))
+    external = [name for name in sorted(old.keys() | new.keys())
+                if any(name in listing and _uses_external(listing[name]) for listing in (old, new))]
+    if external:
+        notes.append(f'{len(external)} tool(s) keep some rules at another address, which is never fetched, so '
+                     'changes to those rules are not seen: ' + ', '.join(external))
     if consumers is not None:
         declared = parse_consumers(consumers)
         attach_consumers(findings, declared)

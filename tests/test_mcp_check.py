@@ -80,6 +80,16 @@ def test_output_changes_use_the_opposite_direction(old, new, expected):
     (obj({'a': {'$ref': '#/$defs/Box%3Cint%3E'}}, **{'$defs': {'Box<int>': STRING}}), obj({'a': STRING})),
     (obj({'a': {'$ref': '#/$defs/A', **STRING}}, **{'$defs': {'A': {'enum': ['x']}}}),
      obj({'a': {'enum': ['x']}})),
+    # Every way to point at a definition in the same document.
+    (obj({'a': {'$ref': '#name'}}, **{'$defs': {'A': {'$anchor': 'name', **STRING}}}), obj({'a': STRING})),
+    (obj({'a': {'$ref': '#name'}}, definitions={'A': {'$id': '#name', **STRING}}), obj({'a': STRING})),
+    (obj({'a': {'$ref': 'A'}}, **{'$defs': {'A': {'$id': 'A', **STRING}}}), obj({'a': STRING})),
+    (obj({'a': {'$ref': 'item.json#x'}}, **{'$id': 'https://example.com/tool.json', '$defs': {
+        'A': {'$id': 'https://example.com/item.json', '$defs': {'X': {'$anchor': 'x', **STRING}}}}}),
+     obj({'a': STRING})),
+    (obj({'a': {'$ref': '#name'}}, **{'$id': 'urn:example:tool', '$defs': {'A': {'$anchor': 'name', **STRING}}}),
+     obj({'a': STRING})),
+    (obj({'a': {'$anchor': 'name', **STRING}}), obj({'a': STRING})),
 ])
 def test_equivalent_schemas_are_not_changes(old, new):
     assert found(tools(old), tools(new)) == []
@@ -126,6 +136,60 @@ def test_recursive_definition_is_supported():
         return obj({'n': {'$ref': '#/$defs/N'}}, **{'$defs': {'N': node}})
     assert found(tools(schema('string')), tools(schema('string'))) == []
     assert found(tools(schema('string')), tools(schema('integer'))) == [('BREAKING', 'TYPE_CHANGED', 'n.v')]
+
+
+def test_references_below_an_id_start_at_that_id():
+    def schema(kind):
+        inner = {'$id': 'https://example.com/a', **obj({'b': {'$ref': '#/$defs/T'}}), '$defs': {'T': {'type': kind}}}
+        return obj({'a': {'$ref': 'https://example.com/a'}}, **{'$defs': {'A': inner, 'T': STRING}})
+    assert found(tools(schema('string')), tools(schema('integer'))) == [('BREAKING', 'TYPE_CHANGED', 'a.b')]
+    # Without its own "T", the path is read from the top of the document instead.
+    outer = schema('string')
+    del outer['$defs']['A']['$defs']
+    assert found(tools(outer), tools(schema('string'))) == []
+    outer['$defs']['A']['properties']['b'], outer['$defs']['T'] = {'$ref': '#t'}, {'$anchor': 't', **STRING}
+    assert found(tools(outer), tools(schema('string'))) == []
+
+
+def test_recursive_reference_to_an_anchor():
+    def schema(kind, ref):
+        node = obj({'v': {'type': kind}, 'next': {'$ref': ref}}, **{'$anchor': 'node'})
+        return obj({'n': {'$ref': ref}}, **{'$defs': {'N': node}})
+    assert found(tools(schema('string', '#node')), tools(schema('string', '#/$defs/N'))) == []
+    assert found(tools(schema('string', '#node')), tools(schema('integer', '#node'))) == [
+        ('BREAKING', 'TYPE_CHANGED', 'n.v')]
+
+
+def test_names_that_are_not_references_are_ignored():
+    fake = {'default': {'$anchor': 'x', '$id': 'A'}, **obj({'$anchor': STRING, '$id': STRING})}
+    assert found(tools(obj({'a': fake})), tools(obj({'a': fake}))) == []
+    with pytest.raises(CheckError, match='cannot be resolved'):
+        check(tools(obj({'a': fake, 'b': {'$ref': '#x'}})), tools())
+
+
+EXTERNAL = {'$ref': 'https://example.com/address.json'}
+
+
+def test_external_reference_does_not_stop_the_check_and_is_noted():
+    def listing(second):
+        return {'tools': [*tools(obj({'a': EXTERNAL}))['tools'], *tools(second, name='other')['tools']]}
+    report = check(listing(obj({'b': STRING})), listing(obj()))
+    assert [(f['level'], f['tool'], f['field']) for f in report['findings']] == [('BREAKING', 'other', 'b')]
+    assert report['notes'] == ['1 tool(s) keep some rules at another address, which is never fetched, so '
+                               'changes to those rules are not seen: t']
+
+
+@pytest.mark.parametrize('part', ['inputSchema', 'outputSchema'])
+@pytest.mark.parametrize('old, new, field', [
+    (obj({'a': EXTERNAL}), obj({'a': {'$ref': 'https://example.com/v2.json'}}), 'a'),
+    (obj({'a': EXTERNAL}), obj({'a': obj({'b': STRING}, ['b'])}), 'a'),
+    (obj({'a': obj({'b': STRING}, ['b'])}), obj({'a': {**EXTERNAL, 'type': 'object'}}), 'a'),
+    (obj(**EXTERNAL), obj({'b': STRING}, ['b']), ''),
+])
+def test_a_changed_external_reference_asks_for_review(old, new, field, part):
+    old, new = tools(**{part: old}) if part == 'outputSchema' else tools(old), (
+        tools(**{part: new}) if part == 'outputSchema' else tools(new))
+    assert found(old, new) == [('REVIEW', 'UNSUPPORTED_FIELD_CHANGED', field)]
 
 
 def test_argument_named_like_a_schema_keyword():
@@ -309,7 +373,7 @@ def test_accepted_list_shapes():
 @pytest.mark.parametrize('value', [
     None, {}, {'tools': {}}, {'tools': [1]}, {'tools': [{'name': 't'}]}, {**tools(), 'nextCursor': 'x'},
     {'tools': tools()['tools'] * 2}, tools(name=''), tools(name='a\nb'), tools(annotations=[1]),
-    tools({'$ref': '#/nope'}), tools({'$ref': 'https://example.com/x'}), tools({'type': 'nope'}),
+    tools({'$ref': '#/nope'}), tools({'$ref': '#/type/0'}), tools({'type': 'nope'}),
     tools({'properties': []}), {'error': {'code': 1}},
 ])
 def test_invalid_tool_lists_are_rejected(value):
