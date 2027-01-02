@@ -175,6 +175,9 @@ FREE = {'type': 'object'}
     (FREE, mapping(False, patternProperties={'^x': STRING}), [('REVIEW', 'a'), ('REVIEW', 'a')], None),
     (mapping(STRING, propertyNames={'enum': ['x']}),
      mapping(False, propertyNames={'enum': ['x']}, properties={'x': STRING}), [('REVIEW', 'a'), ('SAFE', 'a.x')], None),
+    # A list that has a rule for its items on one side only.
+    ({'type': 'array', 'items': mapping(STRING)}, {'type': 'array'}, [('SAFE', 'a[]'), ('SAFE', 'a[].*')], None),
+    ({'type': 'array'}, {'type': 'array', 'items': mapping(STRING)}, [('BREAKING', 'a[]'), ('REVIEW', 'a[]')], None),
 ])
 def test_an_object_with_free_form_names(old, new, sent, returned):
     old, new = obj({'a': old}), obj({'a': new})

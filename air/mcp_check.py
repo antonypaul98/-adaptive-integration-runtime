@@ -759,9 +759,9 @@ def _compare_prepared(tool: str, old: dict, new: dict, direction: str, location:
 
 
 def _parent(schema: Any, path: str) -> dict:
-    """The schema holding the keyword at the end of a JSON pointer."""
+    """The schema holding the keyword at the end of a JSON pointer, or {} where this side has none."""
     for key in path.split('/')[1:-1]:
-        schema = schema[key.replace('~1', '/').replace('~0', '~')]
+        schema = schema.get(key.replace('~1', '/').replace('~0', '~'), {})
     return schema
 
 
