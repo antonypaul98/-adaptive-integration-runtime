@@ -17,6 +17,8 @@ which commit you have.
 - A GitHub Action runs the check, and can comment on the pull request and alert Slack.
 - `air-mcp-history` keeps past results in a local file and builds a dashboard page.
 - `air-mcp-consumers` starts the file that says which agent uses which tool.
+- `air-mcp-baseline` replaces a saved baseline safely: it keeps the old one when the
+  new list is invalid, or has breaking changes you have not accepted.
 - `--version` on every command shows the installed version and commit.
 - Exit code 1 always means blocking changes. Invalid input or a crash is 2.
 - Installing it brings in no other packages.

@@ -991,6 +991,13 @@ def _print(text: str) -> None:
     sys.stdout.write(text.encode(encoding, 'backslashreplace').decode(encoding))
 
 
+def report_bug(command: str) -> int:
+    traceback.print_exc()
+    sys.stderr.write(f'{command}: stopped by a bug in air-mcp {installed_version()}, so there is no result. '
+                     f'Please report it at {ISSUES}\n')
+    return 2
+
+
 def main(argv: Iterable[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog='air-mcp', description='Find MCP tool changes that break your agents.',
@@ -1022,10 +1029,7 @@ def main(argv: Iterable[str] | None = None) -> int:
         sys.stderr.write('air-mcp: cannot write the summary or report file\n')
         return 2
     except Exception:  # Python would exit with 1, which means "blocking changes found"
-        traceback.print_exc()
-        sys.stderr.write(f'air-mcp: stopped by a bug in air-mcp {installed_version()}, so there is no result. '
-                         f'Please report it at {ISSUES}\n')
-        return 2
+        return report_bug('air-mcp')
     _print(RENDERERS[args.format](report))
     return 0 if report['passed'] else 1
 

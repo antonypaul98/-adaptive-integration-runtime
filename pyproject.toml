@@ -25,6 +25,7 @@ air-mcp = "air.mcp_check:main"
 air-mcp-notify = "air.mcp_notify:main"
 air-mcp-history = "air.mcp_history:main"
 air-mcp-consumers = "air.mcp_consumers:main"
+air-mcp-baseline = "air.mcp_baseline:main"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -36,7 +36,7 @@ def test_check_runs_without_a_database_driver():
     assert 'MCP tool check FAILED: 5 breaking' in result.stdout
 
 
-@pytest.mark.parametrize('module', ['mcp_history', 'mcp_notify', 'mcp_consumers'])
+@pytest.mark.parametrize('module', ['mcp_history', 'mcp_notify', 'mcp_consumers', 'mcp_baseline'])
 def test_other_commands_start_without_a_database_driver(module):
     result = run(f'from air.{module} import main; main(["--help"])')
     assert result.returncode == 0, result.stderr
@@ -61,7 +61,7 @@ def installed(tmp_path, monkeypatch):
     return install
 
 
-@pytest.mark.parametrize('command', ['mcp_check', 'mcp_history', 'mcp_notify', 'mcp_consumers'])
+@pytest.mark.parametrize('command', ['mcp_check', 'mcp_history', 'mcp_notify', 'mcp_consumers', 'mcp_baseline'])
 def test_every_command_shows_the_installed_commit(installed, capsys, command):
     # Before a release the number never changes, so only the commit tells an old copy from a new one.
     installed('{"url": "https://example.com/air", "vcs_info": {"vcs": "git", "commit_id": "%s"}}' % ('ab12' * 10))
