@@ -12,8 +12,8 @@ from pathlib import Path
 import sys
 from typing import Any, Iterable
 
-from air.mcp_check import (CheckError, _in, _name, _prepare, _printable, load_json, parse_consumers,
-                           parse_tools)
+from air.mcp_check import (CheckError, _in, _name, _prepare, _print, _printable, load_json,
+                           parse_consumers, parse_tools)
 from air.mcp_history import _replace
 
 # With any other rule beside them, the listed arguments may not be all of them.
@@ -83,7 +83,7 @@ def main(argv: Iterable[str] | None = None) -> int:
                    'Now delete the tools and arguments it does not use.')
     else:
         message = f'{args.consumers}: nothing to add, "{args.name}" already lists the tool(s). File not changed.'
-    sys.stdout.write(_printable(message) + '\n')
+    _print(_printable(message) + '\n')
     return 0
 
 

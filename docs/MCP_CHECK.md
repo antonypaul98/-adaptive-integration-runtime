@@ -240,4 +240,5 @@ it only matters for very large numbers such as some 64-bit IDs.
   is affected.
 - "Possibly renamed" is a guess from matching shapes, and never lowers a level.
 
-Exit codes: `0` passed, `1` blocking changes, `2` invalid input.
+Exit codes: `0` passed, `1` blocking changes, `2` no result, because
+the input is invalid or the checker itself failed.

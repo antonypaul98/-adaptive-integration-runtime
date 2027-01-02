@@ -1,5 +1,8 @@
 import json
+import os
 from pathlib import Path
+import subprocess
+import sys
 
 import pytest
 
@@ -81,3 +84,12 @@ def test_problems_are_explained_and_change_nothing(tmp_path, capsys, content, op
 ])
 def test_arguments_are_named_only_when_all_are_known(schema, expected):
     assert uses(schema) == expected
+
+
+def test_a_name_the_output_cannot_show_is_escaped(tmp_path):
+    result = subprocess.run([sys.executable, '-m', 'air.mcp_consumers', str(BASELINE),
+                             str(tmp_path / 'consumers.json'), '--name', '検索'],
+                            env={**os.environ, 'PYTHONIOENCODING': 'cp1252'}, capture_output=True, timeout=60,
+                            cwd=Path(__file__).parents[1])
+    assert result.returncode == 0, result.stderr.decode()
+    assert json.loads((tmp_path / 'consumers.json').read_text(encoding='utf-8'))['consumers'][0]['name'] == '検索'
