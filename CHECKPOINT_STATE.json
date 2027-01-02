@@ -1,18 +1,18 @@
 {
   "repository": "antonypaul98/-adaptive-integration-runtime",
   "current_checkpoint": "AIR-25 dependency visualization and impact reports",
-  "active_branch": "fix/removed-alternatives",
-  "main_sha_at_start": "7c7a85df1a5db26872e7ba2eeacebce5ec52731b",
-  "current_branch_sha": "7c7a85df1a5db26872e7ba2eeacebce5ec52731b",
+  "active_branch": "fix/first-use",
+  "main_sha_at_start": "3cca43bc14ee5d64fd1739eed03bf4ae6d09ba12",
+  "current_branch_sha": "3cca43bc14ee5d64fd1739eed03bf4ae6d09ba12",
   "sha_semantics": "observed_* and current_branch_sha are immutable pre-edit observations, not the SHA of the containing commit. Resolve current_repository_sha at runtime with the command; preflight prints it. CI receipts apply only to their recorded SHA.",
-  "branch_remote_status": "PRs #83 to #88 merged. fix/removed-alternatives makes a dropped anyOf/oneOf alternative BREAKING when that is certain.",
-  "local_test_status": "Python 3.12: 659 passed, 354 PostgreSQL cases skipped (no local database).",
+  "branch_remote_status": "PRs #83 to #89 merged. fix/first-use makes the documented setup work from a clean environment and makes input errors name the list, tool or consumer at fault.",
+  "local_test_status": "Python 3.12: 674 passed, 354 PostgreSQL cases skipped (no local database).",
   "pr_number": null,
-  "ci_status": "PR #88 merged with all checks passed; CI for fix/removed-alternatives is on its own PR.",
-  "merge_status": "PR #88 merged",
+  "ci_status": "PR #89 merged; CI for fix/first-use is on its own PR.",
+  "merge_status": "PR #89 merged",
   "external_acceptance_required": false,
   "known_blocker": null,
-  "next_action": "First-use fix: the repository name starts with a hyphen, so \"cd -adaptive-integration-runtime\" fails after cloning, and docs/MCP_CHECK.md never says to clone. Document a pip install from the Git URL that needs no clone, and test it in a clean environment. Then: input errors should name the tool at fault; alternatives declared at the root of an input or result schema are still only REVIEW; $anchor and $id references are rejected. Owner action still open: rename the repository to air-mcp, then update repository here, AGENTS.md and docs/MCP_CHECK.md.",
+  "next_action": "Accuracy: $anchor and $id references stop the whole check (exit 2); support them or limit the damage to the one tool. Then: alternatives declared at the root of an input or result schema are still only REVIEW; a command that creates a starter consumers file from a baseline. Owner action still open: rename the repository to air-mcp, then update repository here, AGENTS.md, README.md and docs/MCP_CHECK.md.",
   "feature_checkpoint_advanced": false,
   "roadmap_expansion": {
     "authorized_at": "2026-10-12",
@@ -1089,5 +1089,9 @@
   "mcp_removed_alternatives": {
     "verified": "Tool lists generated locally with the official Python SDK (mcp 2.4.1, Pydantic 2.14.4): four dropped or added alternatives that used to be REVIEW are now BREAKING. About 6,000 random schema pairs compared with the jsonschema validator; the reported losses it disputed were overlapping or duplicate oneOf options and values its random sampling missed.",
     "unverified": "Root-level alternatives, overlapping oneOf options and alternatives under allOf/not/if stay REVIEW. TypeScript SDK output was not re-run for this change. PostgreSQL tests were not run locally."
+  },
+  "mcp_first_use": {
+    "verified": "Python 3.12 on Linux: install from the Git URL with venv and pip, and with pipx; the example download; saving the Playwright server's tools with Inspector 2.21.0 over stdio and over a local HTTP address (identical results).",
+    "unverified": "Windows commands were not run; only UTF-16 and UTF-8 with BOM files were tested. Servers that need a sign-in were not tried. PostgreSQL tests were not run locally."
   }
 }

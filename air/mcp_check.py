@@ -7,7 +7,9 @@ reads local JSON files: it never contacts an MCP server and never calls a tool.
 from __future__ import annotations
 
 import argparse
+import codecs
 from collections import Counter, deque
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 import json
 from pathlib import Path
@@ -40,7 +42,19 @@ JAVASCRIPT_INTEGER_LIMIT = 2 ** 53 - 1
 
 
 class CheckError(ValueError):
-    """An input problem the user can fix. Messages never include file content."""
+    """An input problem the user can fix.
+
+    Messages may name a tool, a consumer or a $ref, but include no other file content.
+    """
+
+
+@contextmanager
+def _in(where: str):
+    """Say which file, tool or consumer an input problem is in."""
+    try:
+        yield
+    except CheckError as exc:
+        raise CheckError(f'{where}: {exc}') from None
 
 
 @dataclass
@@ -74,12 +88,18 @@ def load_json(path: Path) -> Any:
     try:
         with path.open('rb') as source:
             raw = source.read(MAX_INPUT_BYTES + 1)
+    except FileNotFoundError:
+        raise CheckError(f'{path} does not exist') from None
     except OSError:
         raise CheckError(f'cannot read {path}') from None
     if len(raw) > MAX_INPUT_BYTES:
         raise CheckError(f'{path} is larger than {MAX_INPUT_BYTES} bytes')
+    if not raw.strip():
+        raise CheckError(f'{path} is empty; the command that saved it may have failed')
+    # Windows PowerShell 5 saves redirected output as UTF-16.
+    encoding = 'utf-16' if raw.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)) else 'utf-8-sig'
     try:
-        return json.loads(raw.decode('utf-8-sig'), object_pairs_hook=_pairs,
+        return json.loads(raw.decode(encoding), object_pairs_hook=_pairs,
                           parse_constant=_constant)
     except CheckError as exc:
         raise CheckError(f'{path}: {exc}') from None
@@ -107,18 +127,20 @@ def parse_tools(value: Any) -> dict[str, dict[str, Any]]:
     if len(value) > MAX_TOOLS:
         raise CheckError(f'more than {MAX_TOOLS} tools')
     tools = {}
-    for tool in value:
-        if not isinstance(tool, dict):
-            raise CheckError('every tool must be a JSON object')
-        name = _name(tool.get('name'), 'tool name')
-        if name in tools:
-            raise CheckError('the same tool name appears twice')
-        if not isinstance(tool.get('inputSchema'), dict):
-            raise CheckError('every tool needs an inputSchema object')
-        if not isinstance(tool.get('outputSchema', {}), dict):
-            raise CheckError('outputSchema must be an object')
-        if not isinstance(tool.get('annotations') or {}, dict):
-            raise CheckError('annotations must be an object')
+    for number, tool in enumerate(value, 1):
+        with _in(f'tool number {number}'):
+            if not isinstance(tool, dict):
+                raise CheckError('every tool must be a JSON object')
+            name = _name(tool.get('name'), 'tool name')
+        with _in(f'tool "{name}"'):
+            if name in tools:
+                raise CheckError('the same tool name appears twice')
+            if not isinstance(tool.get('inputSchema'), dict):
+                raise CheckError('every tool needs an inputSchema object')
+            if not isinstance(tool.get('outputSchema', {}), dict):
+                raise CheckError('outputSchema must be an object')
+            if not isinstance(tool.get('annotations') or {}, dict):
+                raise CheckError('annotations must be an object')
         tools[name] = tool
     return tools
 
@@ -136,7 +158,7 @@ def _resolve(root: dict, ref: str) -> Any:
             token = unquote(token).replace('~1', '/').replace('~0', '~')
             target = target[int(token)] if isinstance(target, list) else target[token]
     except (KeyError, IndexError, TypeError, ValueError):
-        raise CheckError('a tool schema has a $ref that cannot be resolved inside that schema') from None
+        raise CheckError(f'$ref "{_show(ref)}" cannot be resolved inside that schema') from None
     return target
 
 
@@ -232,7 +254,7 @@ def prepare_schema(root: dict) -> dict:
     def walk(value, stack, depth, mapping=False):
         budget[0] -= 1
         if budget[0] < 0 or depth > MAX_DEPTH:
-            raise CheckError('a tool schema is too large or too deeply nested')
+            raise CheckError('the schema is too large or too deeply nested')
         if isinstance(value, list):
             return [walk(item, stack, depth + 1) for item in value]
         if not isinstance(value, dict):
@@ -268,8 +290,13 @@ def prepare_schema(root: dict) -> dict:
     try:
         _schema_shape(prepared, '3.1.0')
     except (ContractError, RecursionError):
-        raise CheckError('a tool schema is not valid JSON Schema') from None
+        raise CheckError('the schema is not valid JSON Schema') from None
     return prepared
+
+
+def _prepare(listing: str, tool: str, definition: dict, part: str = 'inputSchema') -> dict:
+    with _in(f'{listing}: tool "{tool}": {part}'):
+        return prepare_schema(definition[part])
 
 
 def _descriptions(schema: Any, where: str = '', depth: int = 0) -> dict[str, str]:
@@ -391,9 +418,10 @@ def _describe(change, where: str, keyword: str, sending: bool) -> tuple[str, str
 
 
 def _compare_schema(tool: str, old: dict, new: dict, direction: str) -> list[Finding]:
+    part = f'{direction}Schema'
     # MCP requires tool inputs and results to be objects, so an omitted type is not "any".
-    old = {'type': 'object', **prepare_schema(old)}
-    new = {'type': 'object', **prepare_schema(new)}
+    old = {'type': 'object', **_prepare('baseline', tool, old, part)}
+    new = {'type': 'object', **_prepare('current', tool, new, part)}
     if _json(old) == _json(new):
         return []
     return _compare_prepared(tool, old, new, direction)
@@ -407,7 +435,7 @@ def _compare_prepared(tool: str, old: dict, new: dict, direction: str, location:
     try:
         engine.schema(old, new, location, None, 'request' if sending else 'response')
     except ContractError:
-        raise CheckError('a tool schema could not be compared') from None
+        raise CheckError(f'tool "{tool}": the {direction}Schema could not be compared') from None
 
     presence = {c.location for c in engine.changes
                 if c.change_type in ('PROPERTY_ADDED', 'PROPERTY_REMOVED')}
@@ -472,14 +500,14 @@ def _compare_alternatives(tool: str, change, where: str, direction: str) -> tupl
 
 
 def _compare_tool(name: str, old: dict, new: dict) -> list[Finding]:
-    findings = _compare_schema(name, old['inputSchema'], new['inputSchema'], 'input')
+    findings = _compare_schema(name, old, new, 'input')
     if 'outputSchema' in old and 'outputSchema' in new:
-        findings += _compare_schema(name, old['outputSchema'], new['outputSchema'], 'output')
+        findings += _compare_schema(name, old, new, 'output')
     elif 'outputSchema' in old:
         findings.append(Finding('BREAKING', 'OUTPUT_SCHEMA_REMOVED', name, 'output', '',
                                 'the tool no longer declares a structured result'))
     elif 'outputSchema' in new:
-        prepare_schema(new['outputSchema'])
+        _prepare('current', name, new, 'outputSchema')
         findings.append(Finding('SAFE', 'OUTPUT_SCHEMA_ADDED', name, 'output', '',
                                 'the tool now declares a structured result'))
     if (old.get('description') or '') != (new.get('description') or ''):
@@ -520,11 +548,11 @@ def compare_tools(previous: dict[str, dict], current: dict[str, dict]) -> list[F
     findings = []
     removed, added = sorted(previous.keys() - current.keys()), sorted(current.keys() - previous.keys())
     for tool in added:
-        prepare_schema(current[tool]['inputSchema'])
+        _prepare('current', tool, current[tool])
         findings.append(Finding('SAFE', 'TOOL_ADDED', tool, 'tool', '', 'the tool was added'))
     for tool in removed:
-        shape = _json(prepare_schema(previous[tool]['inputSchema']))
-        twins = [n for n in added if _json(prepare_schema(current[n]['inputSchema'])) == shape]
+        shape = _json(_prepare('baseline', tool, previous[tool]))
+        twins = [n for n in added if _json(_prepare('current', n, current[n])) == shape]
         findings.append(Finding('BREAKING', 'TOOL_REMOVED', tool, 'tool', '', 'the tool was removed',
             hint=f'possibly renamed to "{twins[0]}"' if len(twins) == 1 else ''))
     for tool in sorted(previous.keys() & current.keys()):
@@ -539,23 +567,27 @@ def parse_consumers(value: Any) -> dict[str, dict[str, Any]]:
     if not isinstance(value, dict) or set(value) != {'consumers'} or not isinstance(value['consumers'], list):
         raise CheckError('the consumers file must be an object with one "consumers" array')
     consumers = {}
-    for item in value['consumers']:
-        if not isinstance(item, dict) or not {'name'} <= set(item) <= {'name', 'uses', 'feeds'}:
-            raise CheckError('a consumer may only have "name", "uses" and "feeds"')
-        name = _name(item['name'], 'consumer name')
-        if name in consumers:
-            raise CheckError('the same consumer name appears twice')
-        uses, feeds = item.get('uses', {}), item.get('feeds', [])
-        if not isinstance(uses, dict) or not isinstance(feeds, list):
-            raise CheckError('"uses" must be an object and "feeds" must be an array')
-        for tool, arguments in uses.items():
-            _name(tool, 'tool name in "uses"')
-            if arguments != '*' and not (isinstance(arguments, list)
-                                         and all(isinstance(a, str) and a for a in arguments)):
-                raise CheckError('each tool in "uses" needs "*" or a list of argument names')
-        consumers[name] = {'uses': uses, 'feeds': [_name(f, 'name in "feeds"') for f in feeds]}
-    if any(f not in consumers for c in consumers.values() for f in c['feeds']):
-        raise CheckError('"feeds" names a consumer that is not declared')
+    for number, item in enumerate(value['consumers'], 1):
+        with _in(f'consumer number {number}'):
+            if not isinstance(item, dict) or not {'name'} <= set(item) <= {'name', 'uses', 'feeds'}:
+                raise CheckError('a consumer needs a "name" and may only add "uses" and "feeds"')
+            name = _name(item['name'], 'consumer name')
+        with _in(f'consumer "{name}"'):
+            if name in consumers:
+                raise CheckError('the same consumer name appears twice')
+            uses, feeds = item.get('uses', {}), item.get('feeds', [])
+            if not isinstance(uses, dict) or not isinstance(feeds, list):
+                raise CheckError('"uses" must be an object and "feeds" must be an array')
+            for tool, arguments in uses.items():
+                _name(tool, 'tool name in "uses"')
+                if arguments != '*' and not (isinstance(arguments, list)
+                                             and all(isinstance(a, str) and a for a in arguments)):
+                    raise CheckError(f'tool "{tool}" in "uses" needs "*" or a list of argument names')
+            consumers[name] = {'uses': uses, 'feeds': [_name(f, 'name in "feeds"') for f in feeds]}
+    for name, consumer in consumers.items():
+        for target in consumer['feeds']:
+            if target not in consumers:
+                raise CheckError(f'consumer "{name}": "feeds" names "{target}", which is not declared')
     return consumers
 
 
@@ -603,7 +635,10 @@ def check(previous: Any, current: Any, consumers: Any = None, *,
         raise CheckError('fail_on must be breaking, review or never')
     if affected_only and consumers is None:
         raise CheckError('affected-only needs a consumers file')
-    old, new = parse_tools(previous), parse_tools(current)
+    with _in('baseline'):
+        old = parse_tools(previous)
+    with _in('current'):
+        new = parse_tools(current)
     findings = compare_tools(old, new)
     notes = []
     vague = sorted({f.tool for f in findings if f.code == 'PROPERTY_ADDED' and f.level == 'BREAKING'
@@ -716,7 +751,7 @@ def main(argv: Iterable[str] | None = None) -> int:
         if args.report:
             args.report.write_text(RENDERERS['json'](report), encoding='utf-8')
     except CheckError as exc:
-        sys.stderr.write(f'air-mcp: {exc}\n')
+        sys.stderr.write(_printable(f'air-mcp: {exc}') + '\n')
         return 2
     except OSError:
         sys.stderr.write('air-mcp: cannot write the summary or report file\n')

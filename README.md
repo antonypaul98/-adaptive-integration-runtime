@@ -12,7 +12,13 @@ BREAKING search_tickets: argument "query" was removed (possibly renamed to "sear
 ...
 ```
 
-[Set it up](docs/MCP_CHECK.md) or [see the example files](examples/mcp-check).
+Install it with Python 3.11 or newer, in a virtual environment or with pipx:
+
+```sh
+python -m pip install git+https://github.com/antonypaul98/-adaptive-integration-runtime
+```
+
+Then [try the example and set it up](docs/MCP_CHECK.md), or [see the example files](examples/mcp-check).
 The check reads local JSON only, and never contacts an MCP server or calls a tool.
 The GitHub Action can also comment on the pull request, alert Slack and
 build a dashboard of past checks.
@@ -40,7 +46,11 @@ next. These checkpoints do not execute repairs or external tools.
 
 ## Install and test
 
+The repository name starts with a hyphen, so clone it into a folder with a plain name:
+
 ```sh
+git clone https://github.com/antonypaul98/-adaptive-integration-runtime air
+cd air
 python -m pip install '.[test]'
 python -m pytest -m 'not postgres'
 ```
