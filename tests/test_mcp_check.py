@@ -104,7 +104,7 @@ def test_equivalent_schemas_are_not_changes(old, new):
     ({'const': True}, {'const': 1}, 'BREAKING'),
     ({'enum': ['x', None]}, {'enum': ['x'], **STRING}, 'BREAKING'),
     (STRING, {**STRING, 'minLength': 1}, 'BREAKING'),
-    ({'type': 'array'}, {'type': 'array', 'uniqueItems': True}, 'REVIEW'),
+    ({'type': 'array'}, {'type': 'array', 'uniqueItems': True}, 'BREAKING'),
     (PAIR, {**PAIR, 'items': [STRING, STRING]}, 'REVIEW'),
     ({**PAIR, 'maxItems': 3}, {**PAIR, 'maxItems': 3, 'additionalItems': False}, 'REVIEW'),
     (PAIR, {**PAIR, 'minItems': 3, 'maxItems': 3}, 'BREAKING'),
@@ -200,6 +200,76 @@ def test_unusual_limits_do_not_stop_the_check():
     names = obj({'minimum': NUMBER, 'exclusiveMinimum': NUMBER})
     assert found(tools(names), tools(obj())) == [
         ('BREAKING', 'PROPERTY_REMOVED', 'exclusiveMinimum'), ('BREAKING', 'PROPERTY_REMOVED', 'minimum')]
+
+
+NUMBER, WHOLE, LIST = {'type': 'number'}, {'type': 'integer'}, {'type': 'array'}
+
+
+@pytest.mark.parametrize('old, new, sent, returned', [
+    (LIST, {**LIST, 'uniqueItems': True}, 'BREAKING', 'SAFE'),
+    (WHOLE, {**WHOLE, 'multipleOf': 5}, 'BREAKING', 'SAFE'),
+    ({**WHOLE, 'multipleOf': 5}, {**WHOLE, 'multipleOf': 10}, 'BREAKING', 'SAFE'),
+    ({**WHOLE, 'multipleOf': 4}, {**WHOLE, 'multipleOf': 6}, 'BREAKING', 'BREAKING'),
+    # 0.1 / 0.01 is not a whole number in binary arithmetic.
+    ({**NUMBER, 'multipleOf': 0.01}, {**NUMBER, 'multipleOf': 0.1}, 'BREAKING', 'SAFE'),
+])
+def test_duplicates_and_multiples(old, new, sent, returned):
+    def level(a, b, output=False):
+        a, b = (tools(outputSchema=obj({'a': s})) if output else tools(obj({'a': s})) for s in (a, b))
+        ((result, _, _),) = found(a, b)
+        return result
+    opposite = {'BREAKING': 'SAFE', 'SAFE': 'BREAKING'}
+    assert level(old, new) == sent
+    assert level(old, new, output=True) == returned
+    if sent != returned:
+        assert level(new, old) == opposite[sent]
+        assert level(new, old, output=True) == opposite[returned]
+
+
+@pytest.mark.parametrize('old, new', [
+    (WHOLE, {**WHOLE, 'multipleOf': 1}),
+    (WHOLE, {**WHOLE, 'multipleOf': 0.5}),
+    (WHOLE, {**NUMBER, 'multipleOf': 1}),
+    ({**WHOLE, 'multipleOf': 5}, {**NUMBER, 'multipleOf': 5}),
+    ({'type': ['integer', 'string']}, {'type': ['string', 'integer'], 'multipleOf': 0.5}),
+    ({**WHOLE, 'multipleOf': 3}, {**WHOLE, 'multipleOf': 1.5}),
+    ({**LIST, 'maxItems': 1}, {**LIST, 'maxItems': 1, 'uniqueItems': True}),
+    (STRING, {**STRING, 'minItems': 1, 'multipleOf': 2}),
+])
+def test_rules_that_restrict_nothing_are_not_changes(old, new):
+    assert found(tools(obj({'a': old})), tools(obj({'a': new}))) == []
+
+
+@pytest.mark.parametrize('old, new', [
+    ({**LIST, 'maxItems': 1}, {**LIST, 'uniqueItems': True}),  # no caller could send a duplicate
+    (WHOLE, {**NUMBER, 'multipleOf': 0.5}),
+    ({**NUMBER, 'multipleOf': 10}, {**NUMBER, 'multipleOf': 1}),
+    ({**NUMBER, 'multipleOf': 5}, WHOLE),
+    # A rule for a type that nobody could send before.
+    (STRING, {'type': ['string', 'array'], 'minItems': 1, 'uniqueItems': True}),
+    (STRING, {'type': ['string', 'integer'], 'minimum': 1, 'multipleOf': 5}),
+    (STRING, {'type': ['string', 'number'], 'exclusiveMinimum': 0}),
+    (STRING, {'type': ['string', 'object'], 'properties': {'id': STRING}, 'required': ['id']}),
+])
+def test_accepting_more_is_safe_whatever_rules_come_with_it(old, new):
+    assert {level for level, _, _ in found(tools(obj({'a': old})), tools(obj({'a': new})))} == {'SAFE'}
+
+
+def test_a_changed_type_is_reported_once():
+    old, new = obj({'a': obj({'b': STRING, 'c': STRING})}), obj({'a': {**WHOLE, 'minimum': 1}})
+    report = check(tools(old), tools(new), {'consumers': [{'name': 'bot', 'uses': {'t': ['a.b']}}]})
+    assert [(f['code'], f['field']) for f in report['findings']] == [('TYPE_CHANGED', 'a')]
+    assert report['affected_consumers'] == ['bot']
+
+
+@pytest.mark.parametrize('old, new', [
+    ({'enum': [5, 10]}, {**WHOLE, 'multipleOf': 5}),  # the fixed values already follow the rule
+    (WHOLE, {**WHOLE, 'multipleOf': 0}),
+    (LIST, {**LIST, 'uniqueItems': 'yes'}),
+])
+def test_rules_that_cannot_be_judged_stay_in_review(old, new):
+    levels = {level for level, _, _ in found(tools(obj({'a': old})), tools(obj({'a': new})))}
+    assert 'REVIEW' in levels and 'BREAKING' not in levels
 
 
 def test_javascript_integer_limit_is_one_review_not_a_failure():

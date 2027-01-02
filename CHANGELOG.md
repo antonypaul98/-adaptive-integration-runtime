@@ -10,8 +10,10 @@ which commit you have.
 - `air-mcp` compares two saved MCP tool lists, rates each change as breaking,
   security, review or safe, and names the agents and workflows affected.
 - It judges arguments and results, including nested objects, lists, values with
-  free-form names, limits, alternatives (`anyOf`, `oneOf`) and shared definitions
+  free-form names, limits, "no duplicates", "multiple of", alternatives (`anyOf`, `oneOf`) and shared definitions
   (`$ref`). What it cannot judge with certainty is marked for review.
+- An argument that accepts a new type of value is safe, even when that type comes
+  with its own limits.
 - A GitHub Action runs the check, and can comment on the pull request and alert Slack.
 - `air-mcp-history` keeps past results in a local file and builds a dashboard page.
 - `air-mcp-consumers` starts the file that says which agent uses which tool.
