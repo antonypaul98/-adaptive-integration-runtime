@@ -157,6 +157,11 @@ To check several servers, use the same history file with a different
 "Breaking" is judged against callers relying on the saved baseline. An agent that
 re-reads the tool list before every call may adapt to some of these changes.
 
+Different spellings of the same rule are not reported, so upgrading the library
+that writes a server's schemas causes fewer false alarms. Zod 4 also adds the
+standard JavaScript limit (2^53 - 1) to whole numbers; that is REVIEW, because
+it only matters for very large numbers such as some 64-bit IDs.
+
 ## Limits
 
 - It compares what servers declare. It does not call tools, so it cannot see a

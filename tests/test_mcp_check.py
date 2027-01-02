@@ -7,6 +7,7 @@ from air.mcp_check import CheckError, check, main, parse_tools, render_markdown,
 
 EXAMPLES = Path(__file__).parents[1] / 'examples' / 'mcp-check'
 STRING = {'type': 'string'}
+PAIR = {'type': 'array', 'items': [STRING, {'type': 'number'}], 'minItems': 2, 'maxItems': 2}
 
 
 def obj(properties=None, required=(), **extra):
@@ -62,9 +63,55 @@ def test_output_changes_use_the_opposite_direction(old, new, expected):
     (obj({'a': {'const': 'x'}}), obj({'a': {'enum': ['x']}})),
     (obj({'a': {'$ref': '#/$defs/A'}}, **{'$defs': {'A': STRING}}), obj({'a': STRING})),
     (obj({'a': {**STRING, 'title': 'A'}}), obj({'a': STRING})),
+    # Pydantic has written the same Literal in each of these ways.
+    (obj({'a': {'const': 'x'}}), obj({'a': {'const': 'x', **STRING}})),
+    (obj({'a': {'const': 'x', 'enum': ['x'], **STRING}}), obj({'a': {'const': 'x', **STRING}})),
+    (obj({'a': {'anyOf': [{'const': 'x'}, {'type': 'null'}]}}),
+     obj({'a': {'anyOf': [{'const': 'x', **STRING}, {'type': 'null'}]}})),
+    (obj({'a': {'enum': [1, 2]}}), obj({'a': {'enum': [1, 2], 'type': 'number'}})),
+    # Zod 3 and Zod 4 spellings of one fixed-length list, then the current JSON Schema one.
+    (obj({'a': PAIR}), obj({'a': {**PAIR, 'additionalItems': False}})),
+    (obj({'a': PAIR}), obj({'a': {'type': 'array', 'prefixItems': PAIR['items'], 'minItems': 2, 'maxItems': 2}})),
+    (obj({'a': {'type': 'object', 'additionalProperties': STRING}}),
+     obj({'a': {'type': 'object', 'additionalProperties': STRING, 'propertyNames': STRING}})),
+    (obj({'a': {'type': 'object', 'additionalProperties': {}}}), obj({'a': {'type': 'object'}})),
+    (obj({'a': STRING}), obj({'a': {**STRING, 'minLength': 0}})),
+    (obj({'a': {'type': 'array'}}), obj({'a': {'type': 'array', 'minItems': 0, 'uniqueItems': False}})),
+    (obj({'a': {'$ref': '#/$defs/Box%3Cint%3E'}}, **{'$defs': {'Box<int>': STRING}}), obj({'a': STRING})),
+    (obj({'a': {'$ref': '#/$defs/A', **STRING}}, **{'$defs': {'A': {'enum': ['x']}}}),
+     obj({'a': {'enum': ['x']}})),
 ])
 def test_equivalent_schemas_are_not_changes(old, new):
     assert found(tools(old), tools(new)) == []
+
+
+@pytest.mark.parametrize('old, new, expected', [
+    ({'const': 'x'}, {'const': 'y', **STRING}, 'BREAKING'),
+    ({'const': 'x'}, {'const': 1}, 'BREAKING'),
+    ({'const': True}, {'const': 1}, 'BREAKING'),
+    ({'enum': ['x', None]}, {'enum': ['x'], **STRING}, 'BREAKING'),
+    (STRING, {**STRING, 'minLength': 1}, 'BREAKING'),
+    ({'type': 'array'}, {'type': 'array', 'uniqueItems': True}, 'REVIEW'),
+    (PAIR, {**PAIR, 'items': [STRING, STRING]}, 'REVIEW'),
+    ({**PAIR, 'maxItems': 3}, {**PAIR, 'maxItems': 3, 'additionalItems': False}, 'REVIEW'),
+    (PAIR, {**PAIR, 'minItems': 3, 'maxItems': 3}, 'BREAKING'),
+    ({'type': 'object'}, {'type': 'object', 'propertyNames': {'pattern': 'x'}}, 'REVIEW'),
+])
+def test_real_changes_near_equivalent_spellings_are_still_found(old, new, expected):
+    assert expected in [level for level, _, _ in found(tools(obj({'a': old})), tools(obj({'a': new})))]
+
+
+def test_javascript_integer_limit_is_one_review_not_a_failure():
+    plain, limit = {'type': 'integer'}, 2 ** 53 - 1
+    limited = {**plain, 'minimum': -limit, 'maximum': limit}
+    old, new = tools(obj({'a': plain})), tools(obj({'a': limited}))
+    assert found(old, new) == [('REVIEW', 'SCHEMA_BOUND_CHANGED', 'a')]
+    assert check(old, new)['passed']
+    assert not check(old, new, fail_on='review')['passed']
+    # Any other limit, including one added beside it or replacing it, is a real restriction.
+    beside = tools(obj({'a': {**limited, 'maximum': 100}}))
+    assert ('BREAKING', 'SCHEMA_BOUND_CHANGED', 'a') in found(old, beside)
+    assert found(new, beside) == [('BREAKING', 'SCHEMA_BOUND_CHANGED', 'a')]
 
 
 def test_change_behind_a_shared_definition_is_found():
