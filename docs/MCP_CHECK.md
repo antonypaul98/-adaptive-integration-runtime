@@ -213,6 +213,8 @@ it only matters for very large numbers such as some 64-bit IDs.
 - It compares what servers declare. It does not call tools, so it cannot see a
   behavior change that leaves the declaration untouched.
 - Safety hints are claims made by the server, not guarantees.
+- It never fetches anything a schema points to at another address. Those tools are
+  still checked, and a note names them, but changes at that address are not seen.
 - It knows only the consumers you declare. "None declared" does not mean nobody
   is affected.
 - "Possibly renamed" is a guess from matching shapes, and never lowers a level.

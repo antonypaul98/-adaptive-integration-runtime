@@ -10,6 +10,7 @@ from __future__ import annotations
 from typing import Any, Callable
 
 from air.change_intelligence import _json
+from air.mcp_references import EXTERNAL
 
 MAX_PAIRS = 10_000
 MAX_ONE_OF = 500
@@ -36,7 +37,7 @@ def _is(value: Any, kind: str) -> bool:
 
 def forms(schema: Any) -> list[dict] | None:
     """Split a schema into alternatives of one type each; None if that is not possible."""
-    if not isinstance(schema, dict):
+    if not isinstance(schema, dict) or EXTERNAL in schema:
         return None
     for key in ('anyOf', 'oneOf'):
         if key in schema:
